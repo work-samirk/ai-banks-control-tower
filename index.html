@@ -3428,6 +3428,140 @@ window.assistantCss = `
 </script><script>'use strict';
 const {agents, connectors, branches} = window.DB;
 const day = 86400000, today = Date.UTC(2026, 11, 16, 23, 59);
+const amlCaseId = 'FBC-1066';
+const amlAgentId = 'a30';
+const amlCaseOpened = today - 21 * 3600000;
+const amlSources = [
+  {
+    id:'alerts', title:'Monitoring alert register', source:'Financial Crime Monitoring', connector:'c22',
+    reference:'FCM-261216-1847', version:'1', at:amlCaseOpened, scope:'Monitoring alert record',
+    fields:[
+      ['Subject','Marigold Home Supplies · A/C ••3814'],
+      ['Grouped alerts','Elevated settlement credits and refund destination mismatch'],
+      ['Review window','7–13 December 2026'],
+      ['Source observation','Both alerts refer to the same merchant settlement account.']
+    ]
+  },
+  {
+    id:'transactions', title:'Settlement activity extract', source:'Settlement and refund ledger', connector:'c12',
+    reference:'STL-3814-1213', version:'2', at:amlCaseOpened+4680000, scope:'Masked transaction record',
+    credits:428000, differentRefunds:2,
+    fields:[
+      ['Account','A/C ••3814'], ['Review window','7–13 December 2026'],
+      ['Settlement credits','₹4,28,000 across 18 settlements'],
+      ['Refund activity','2 of 11 refunds used a different instrument from the original payment.'],
+      ['Record coverage','Settlement and refund entries reconciled for the full review window.']
+    ]
+  },
+  {
+    id:'profile', title:'Merchant account profile', source:'Customer and account records', connector:'c02',
+    reference:'MER-2840-V3', version:'3', at:amlCaseOpened, scope:'Masked customer record',
+    weeklyCredits:161000,
+    fields:[
+      ['Merchant','Marigold Home Supplies · MER ••2840'], ['Account','A/C ••3814'],
+      ['Expected activity','Retail sales of home and kitchen goods'],
+      ['Usual weekly settlements','₹1,61,000 across the preceding eight comparable weeks'],
+      ['Profile coverage','Merchant and settlement account references agree with the alert register.']
+    ]
+  }
+];
+const amlClearingConfirmation = {
+  id:'clearing-confirmation',title:'Refund clearing confirmation',source:'Payments Operations',connector:'c12',
+  reference:'CLR-3814-1213',scope:'Masked clearing advice',
+  fields:[
+    ['Account','A/C ••3814'],
+    ['Original payment references','PAY-••7821 and PAY-••9164'],
+    ['Clearing record','Both refunds are linked to their original payments in the clearing ledger.'],
+    ['Reviewer check','Compare the clearing references with the two refund rows in the settlement extract.']
+  ]
+};
+const amlStageNames = [
+  ['intake','Register alert'], ['sources','Load source records'], ['coverage','Check evidence coverage'],
+  ['analyse','Analyse activity'], ['brief','Prepare review brief'], ['handoff','Queue for review']
+];
+const amlCase = {
+  id:amlCaseId, agent:amlAgentId, branch:'governance', name:'Merchant settlement activity review', subject:'Marigold Home Supplies',
+  owner:'Financial Crime Operations', status:'Needs review', reviewRunId:'RUN-7402',
+  summary:'Two related monitoring alerts require a review of settlement credits, refund activity and the merchant’s expected profile.',
+  connector:'c22', category:'Financial crime and fraud', at:amlCaseOpened,
+  deadline:today+6*3600000, channel:'Transaction monitoring', priority:'High', featured:true
+};
+
+function buildAmlRun({id, at, attempt, replayOfRunId, evidenceIds, receivedEvidence, requiresConfirmation=false, timings, queueReview=true}) {
+  const stages = [];
+  const required=requiresConfirmation?[...amlSources,amlClearingConfirmation]:amlSources;
+  const wallStart = performance.now();
+  let clock = at;
+  function step(index, input, evaluate) {
+    const [stageId,label] = amlStageNames[index];
+    const startedAt = timings ? clock : at + performance.now() - wallStart;
+    const record = evaluate();
+    const finishedAt = timings ? startedAt + timings[index] : at + performance.now() - wallStart;
+    clock = finishedAt;
+    stages.push({id:stageId,label,status:'Completed',startedAt,finishedAt,input,...record});
+  }
+  function skip(index, reason) {
+    const [stageId,label] = amlStageNames[index];
+    stages.push({id:stageId,label,status:'Skipped',reason});
+  }
+
+  step(0, 'Monitoring alert group FCM-261216-1847', () => ({
+    output:'Grouped the related alerts under case '+amlCaseId+'.', evidenceIds:['alerts'], connector:'c22'
+  }));
+  let evidence;
+  step(1, 'Alert, settlement and merchant records in the investigation scope', () => {
+    evidence = amlSources.filter(source => evidenceIds.includes(source.id));
+    if(receivedEvidence)evidence.push(receivedEvidence);
+    return {output:evidence.length+' of '+required.length+' source records loaded.',evidenceIds:evidence.map(source=>source.id)};
+  });
+  let missing;
+  step(2, 'Expected records for the 7–13 December review window', () => {
+    missing = required.filter(source => !evidence.some(record=>record.id===source.id));
+    const ids = evidence.map(source=>source.id);
+    if(missing.length) return {status:'Blocked',reason:missing.map(source=>source.title).join(', ')+' was unavailable.',evidenceIds:ids};
+    return {output:'The reviewed records cover the full window and refer to the same account.',evidenceIds:ids};
+  });
+
+  const result = {dataWindow:'7–13 December 2026',requiredRecords:required.length,
+    evidenceIds:evidence.map(source=>source.id),missing:missing.map(source=>source.title),findings:[]};
+  if(missing.length){
+    result.summary='The investigation could not proceed because a required source was unavailable.';
+    result.recommendation='Request the '+missing.map(source=>source.title.toLowerCase()).join(' and ')+' before resuming the review.';
+    for(let i=3;i<amlStageNames.length;i++) skip(i,'Waiting for the required source record.');
+  }else{
+    step(3, 'Settlement credits, refund destinations and expected merchant activity', () => {
+      const transactions=evidence.find(source=>source.id==='transactions');
+      const profile=evidence.find(source=>source.id==='profile');
+      const multiple=(transactions.credits/profile.weeklyCredits).toFixed(1);
+      result.findings=[
+        {title:'Settlement credits above the merchant baseline',detail:'Credits of ₹'+transactions.credits.toLocaleString('en-IN')+' were '+multiple+' times the merchant’s usual weekly settlement value.',evidenceIds:['transactions','profile']},
+        {title:'Different refund destinations',detail:transactions.differentRefunds+' refunds went to an instrument different from the original payment. '+
+          (receivedEvidence?'The clearing confirmation identifies the original payment references.':'Confirm the merchant’s refund explanation against the ledger.'),
+          evidenceIds:receivedEvidence?['transactions',receivedEvidence.id]:['alerts','transactions']}
+      ];
+      return {output:'Recorded '+result.findings.length+' findings for reviewer verification.',evidenceIds:result.evidenceIds};
+    });
+    step(4, 'Verified source coverage and case findings from this attempt', () => {
+      result.summary='Settlement credits rose above the merchant’s usual range, and two refunds used a different destination from the original payment. '+
+        (receivedEvidence?'Payments Operations supplied the original clearing references for reviewer verification.':'The supporting records are available for Financial Crime Operations to review.');
+      result.recommendation='Verify the settlement and refund evidence, then record the investigation disposition or request more evidence.';
+      result.brief=result.summary+' '+result.recommendation;
+      return {output:'Prepared an investigation brief with the review window, findings and evidence references.',evidenceIds:result.evidenceIds,outputRef:id+'/brief'};
+    });
+    if(queueReview){
+      step(5, 'Investigation brief and source references', () => ({
+        output:'Review packet ready for Financial Crime Operations.',outputRef:id+'/brief'
+      }));
+    }else{
+      skip(5,'The case keeps its existing disposition or evidence request.');
+    }
+  }
+  const finishedAt=Math.ceil(clock);
+  const cost=timings ? (missing.length ? 0.24 : 0.82) : 0;
+  return {id,agent:amlAgentId,caseId:amlCaseId,at,finishedAt,attempt,replayOfRunId,workflowVersion:'AML investigation 1.0',
+    status:missing.length?'Blocked':'Completed',ms:finishedAt-at,cost,
+    connector:'c22',model:'Balanced model',stages,evidence,result};
+}
 const palette = ['#004cbe','#008e78','#377cdf','#ff9c00','#8055bf','#0278a5'];
 const nav = [
  ['Monitor','overview','Overview','LayoutDashboard'],['Monitor','functions','Bank Functions','Landmark'],
@@ -3462,10 +3596,17 @@ const scenarios=[
  ['FBC-1065','a48','Certification renewal evidence','People Operations','Resolved','The line manager confirmed a valid renewal and the learning system returned the accepted record.','c29','Certification checks']
 ];
 const stateKey='federal-control-tower-v2-demo-r2';
+const amlStateKey='federal-control-tower-aml-v1';
 const defaults = {range:30,role:'Leadership',assistantOpen:false,overrides:{},deploy:{},audit:[],grants:[],trusted:true,runUpdates:{},extraRuns:[],createdCases:[],savedScopes:{},functionsExpanded:false};
 let state={...defaults};
 try {state={...defaults,...JSON.parse(localStorage.getItem(stateKey)||'{}')}} catch {}
-function persist(){try{localStorage.setItem(stateKey,JSON.stringify(state))}catch{}}
+function persist(){
+ const overrides={...state.overrides};
+ delete overrides[amlCaseId];
+ const otherRuns=state.extraRuns.filter(run=>run.caseId!==amlCaseId);
+ const otherEvents=state.audit.filter(event=>event.target!==amlCaseId);
+ try{localStorage.setItem(stateKey,JSON.stringify({...state,overrides,extraRuns:otherRuns,audit:otherEvents}));}catch{}
+}
 // Adapt previously stored receipts and audit descriptions to the current UI vocabulary.
 const displayLabels=Object.freeze({Proposed:'Available',Simulated:'Tested'});
 const displayStatus=label=>displayLabels[label]||label;
@@ -3511,10 +3652,20 @@ const runBase=caseBase.flatMap((c,i)=>{
  if(c.id==='FBC-1042'||i%11===0) return [{...main,id:'RUN-'+String(5101+i*3),status:'Failed',attempt:1,at:at-60000,ms:8000,cost:.19},{...main,attempt:2}];
  return [main];
 });
+caseBase.push(amlCase);
+fixtureAgents.add(amlAgentId);
+runBase.push(
+ buildAmlRun({id:'RUN-7401',at:amlCaseOpened+240000,attempt:1,evidenceIds:['alerts','profile'],timings:[280,2120,555]}),
+ buildAmlRun({id:'RUN-7402',at:amlCaseOpened+4800000,attempt:2,replayOfRunId:'RUN-7401',evidenceIds:['alerts','transactions','profile'],timings:[300,2380,510,4260,1530,320]})
+);
 function allCases(){return [...caseBase,...state.createdCases].map(c=>({...c,...state.overrides[c.id]})).sort((a,b)=>b.at-a.at)}
 function allRuns(){return [...runBase,...state.extraRuns].map(r=>({...r,...state.runUpdates[r.id]})).sort((a,b)=>b.at-a.at)}
 function casesInWindow(){return allCases().filter(c=>c.at>=today-state.range*day)}
-function runsInWindow(){return allRuns().filter(r=>r.at>=today-state.range*day)}
+function endOfRunWindow(runs){return runs.reduce((end,r)=>Number.isFinite(r.at)?Math.max(end,r.at):end,today)}
+function runsInWindow(){
+ const runs=allRuns(), end=endOfRunWindow(runs);
+ return runs.filter(r=>r.at>=end-state.range*day);
+}
 const esc=v=>String(v??'').replace(/[&<>"']/g,x=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[x]));
 const icon=n=>'<svg class="icon" aria-hidden="true" viewBox="0 0 24 24">'+(ASSETS.icons[n]||ASSETS.icons.Activity)+'</svg>';
 const rupee=n=>'₹'+Number(n).toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2});
@@ -3604,15 +3755,18 @@ function go(next){if(location.hash==='#'+next){readRoute();render()}else locatio
 function navGroup(current){
  return ({function:'functions',case:'cases',run:'runs',agent:'marketplace',connector:'integrations'})[current]||current;
 }
-function tabs(items,active){
+function tabs(items,active,scopes={}){
  const stem=['function','case','run','agent','connector'].includes(tab)?tab+'/'+sub:tab;
- return '<nav class="tabs" aria-label="Workspace sections">'+items.map(([id,name])=>'<a href="#'+esc(stem+'/'+id)+'" class="tab-link '+(active===id?'selected':'')+'" '+(active===id?'aria-current="page"':'')+'>'+esc(name)+'</a>').join('')+'</nav>';
+ return '<nav class="tabs" aria-label="Workspace sections">'+items.map(([id,name])=>{
+  const path=scopes[id]?scopedUrl(stem+'/'+id,scopes[id]):stem+'/'+id;
+  return '<a href="#'+esc(path)+'" class="tab-link '+(active===id?'selected':'')+'" '+(active===id?'aria-current="page"':'')+'>'+esc(name)+'</a>';
+ }).join('')+'</nav>';
 }
-function sampleSeries(rs,test,field='at'){
+function sampleSeries(rs,test,field='at',end=today){
  const slots=state.range===7?7:8, width=state.range/slots;
  const list=Array.from({length:slots},(_,i)=>{
-  const from=today-(state.range-i*width)*day, to=i===slots-1?today+1:from+width*day;
-  return [at(from+day),count(rs,r=>r[field]>from&&r[field]<=to&&test(r))];
+  const from=end-(state.range-i*width)*day, to=i===slots-1?end+1:from+width*day;
+  return [at(from+day),count(rs,r=>(i===0?r[field]>=from:r[field]>from)&&r[field]<=to&&test(r))];
  });
  return {labels:list.map(x=>x[0]),values:list.map(x=>x[1])};
 }
@@ -3724,6 +3878,7 @@ function syncPhoneAssistant(){
  for(const id of ['topbar','main-content','phone-tabbar'])get(id).inert=overlay;
 }
 function render(){
+ syncAmlReviewState();
  chartDb.length=0;
  shell();
  document.body.classList.toggle('assistant-open',state.assistantOpen);
@@ -3753,6 +3908,127 @@ function showDialog(title,body){
  d.innerHTML='<div class="dialog-head between"><h2 id="dialog-title">'+esc(title)+'</h2><button class="btn icon-only" type="button" aria-label="Close dialog" data-act="close-dialog">'+icon('X')+'</button></div><div class="dialog-body">'+body+'</div>';
  if(!d.open)d.showModal();
 }
+function amlReviewSnapshot(){
+ return {override:state.overrides[amlCaseId]||{},runs:state.extraRuns.filter(run=>run.caseId===amlCaseId),
+  events:state.audit.filter(event=>event.target===amlCaseId)};
+}
+function restoreAmlReviewState(snapshot){
+ state.overrides[amlCaseId]=snapshot.override;
+ state.extraRuns=state.extraRuns.filter(run=>run.caseId!==amlCaseId).concat(snapshot.runs);
+ state.audit=state.audit.filter(event=>event.target!==amlCaseId).concat(snapshot.events)
+  .sort((a,b)=>Date.parse(b.at)-Date.parse(a.at));
+}
+function syncAmlReviewState(){
+ try {
+  const saved=JSON.parse(localStorage.getItem(amlStateKey));
+  if(saved)restoreAmlReviewState(saved);
+ } catch {}
+}
+function updateAmlCase(update){
+ const apply=()=>{
+  syncAmlReviewState();
+  const previous=amlReviewSnapshot();
+  const save=()=>{
+   try {
+    localStorage.setItem(amlStateKey,JSON.stringify(amlReviewSnapshot()));
+    return true;
+   } catch {
+    restoreAmlReviewState(previous);
+    toast('The browser could not save the investigation. Try again.');
+    return false;
+   }
+  };
+  update(caseById(amlCaseId),save);
+ };
+ if(navigator.locks)navigator.locks.request('federal-aml-review',apply);
+ else apply();
+}
+function amlCaseRuns(){
+ return allRuns().filter(r=>r.caseId===amlCaseId&&r.agent===amlAgentId&&r.result);
+}
+function amlReceivedConfirmation(c){
+ const evidence=c.amlReceivedEvidence;
+ return evidence&&(c.amlDecision?.action!=='return'||evidence.at>=c.amlDecision.at)?evidence:null;
+}
+function amlCanReviewRun(c,run){
+ if(!run||run.status!=='Completed')return false;
+ const request=c.amlDecision;
+ return request?.action!=='return'||run.evidence.some(item=>item.id===request.requestedEvidenceId&&item.at>=request.at);
+}
+function showAmlIncomingEvidence(){
+ syncAmlReviewState();
+ const c=caseById(amlCaseId);
+ if(c.status!=='Open'||c.amlDecision?.action!=='return'||amlReceivedConfirmation(c)){
+  toast('There is no outstanding clearing confirmation to attach.');return;
+ }
+ showDialog('Incoming refund clearing confirmation','<article class="doc-sheet"><div class="micro">'+esc(amlClearingConfirmation.source)+
+  '</div><h3>'+esc(amlClearingConfirmation.reference)+'</h3>'+kv([
+   ['Requested evidence',esc(c.amlDecision.note)],...amlClearingConfirmation.fields.map(([key,value])=>[key,esc(value)])
+  ])+'<div class="actions page-section">'+btn('Attach evidence record','aml-attach-evidence',String(c.amlDecision.at),'primary')+'</div></article>');
+}
+function amlEvidenceButton(item,run){
+ return btn('View '+item.title.toLowerCase(),'evidence',amlCaseId+'|'+item.id+'|'+run.id);
+}
+function showAmlEvidence(evidenceId,runId){
+ const r=amlCaseRuns().find(run=>run.id===runId);
+ const item=r?.evidence.find(source=>source.id===evidenceId);
+ if(!item){toast('This record is unavailable on the selected attempt.');return;}
+ showDialog(item.title,'<article class="doc-sheet"><div class="micro">'+esc(item.scope)+'</div><h3>'+esc(item.reference)+'</h3>'+
+  kv([['Source',esc(item.source)],['Version',esc(item.version)],['Captured',at(item.at)+' · '+time(item.at)],
+   ['Evidence in',link(esc(r.id),'run/'+r.id+'/trace')],...item.fields.map(([key,value])=>[key,esc(value)])])+'</article>');
+}
+function showAmlReview(c){
+ const run=amlCaseRuns().find(r=>r.id===c.reviewRunId);
+ if(c.status!=='Needs review'||!run){toast('This case has no pending review packet.');return;}
+ const packet=kv([
+  ['Case',esc(c.id+' · '+c.name)],['Review packet',link(esc(run.id),'run/'+run.id+'/io')],
+  ['Review team',esc(c.owner)],['Recommended action',esc(run.result.recommendation)]
+ ]);
+ if(state.role!=='Operations reviewer'){
+  showDialog('Review decision',packet+'<div class="actions page-section">'+
+   btn('Switch to Operations reviewer','review-role',c.id,'primary')+'</div>');
+  return;
+ }
+ showDialog('Review decision',packet+
+  '<form class="aml-review-form" data-aml-review="'+esc(run.id)+'">'+
+   '<label class="aml-form-field"><strong>Reviewer note</strong><small>Record the reason for the disposition or identify the evidence to request.</small>'+
+   '<textarea name="note" rows="3" maxlength="800" required></textarea></label>'+
+   '<p class="micro">Return for evidence requests the refund clearing confirmation from Payments Operations.</p>'+
+   '<details class="aml-review-edit"><summary>Revise review brief</summary>'+
+   '<label class="aml-form-field"><span>Review brief</span><textarea name="brief" rows="4" maxlength="2000">'+esc(run.result.brief||run.result.summary)+'</textarea></label></details>'+
+   '<div class="actions"><button type="submit" class="btn primary" value="resolve">Record disposition</button>'+
+   '<button type="submit" class="btn" value="return">Return for evidence</button></div></form>');
+}
+function recordAmlDecision(runId,action,note,brief){
+ if(!note||!['resolve','return'].includes(action)){toast('Enter a reviewer note and select a decision.');return;}
+ updateAmlCase((c,save)=>{
+  const run=amlCaseRuns().find(r=>r.id===runId);
+  if(state.role!=='Operations reviewer'||c.status!=='Needs review'||!run||c.reviewRunId!==run.id){
+   get('detail-dialog').close();
+   render();
+   toast('Open the current review packet to record a decision.');
+   return;
+  }
+  const closed=action==='resolve';
+  if(closed&&!amlCanReviewRun(c,run)){
+   toast('Return the case for the missing evidence first.');
+   return;
+  }
+  const decidedAt=Date.now();
+  const receipt=closed?'AML receipt · '+c.id:null;
+  const original=run.result.brief||run.result.summary;
+  const decision={action,note,at:decidedAt,reviewer:state.role,runId:run.id,evidenceIds:run.result.evidenceIds,
+   revision:brief&&brief!==original?brief:null,receipt,requestedEvidenceId:closed?null:amlClearingConfirmation.id};
+  state.overrides[c.id]={...state.overrides[c.id],status:closed?'Resolved':'Open',decision:closed?'Approved':'Returned',
+   amlDecision:decision,resolvedAt:closed?decidedAt:null,receipt};
+  state.audit.unshift({...decision,decision:action,action:closed?'AML disposition recorded':'AML evidence requested',
+   target:c.id,detail:note,actor:state.role,at:new Date(decidedAt).toISOString()});
+  if(!save())return;
+  get('detail-dialog').close();
+  go('case/'+c.id+'/approvals');
+  toast(closed?'Investigation disposition recorded':'Evidence request returned to '+c.owner);
+ });
+}
 function searchResults(q){
  const needle=q.toLowerCase().trim();
  const match=(a,fields)=>fields.some(k=>String(a[k]||'').toLowerCase().includes(needle));
@@ -3765,6 +4041,26 @@ function searchResults(q){
  ].filter(x=>x[1].length).map(([l,items])=>'<div class="kv"><dt>'+l+'</dt><dd class="stack">'+items.map(([label,route])=>link(esc(label),route)).join('')+'</dd></div>').join('')||empty('No matching records.');
 }
 function addReplay(r,c,a){
+ if(c?.id===amlCaseId){
+  updateAmlCase((current,save)=>{
+   const runs=amlCaseRuns();
+   const attempt=Math.max(...runs.map(run=>run.attempt))+1;
+   const at=Math.max(Date.now(),runs[0].at+1);
+   const queueReview=current.status==='Needs review';
+   const receivedEvidence=amlReceivedConfirmation(current);
+   const replay=buildAmlRun({id:'REPLAY-AML-'+attempt,at,attempt,queueReview,
+    replayOfRunId:r?.id,evidenceIds:amlSources.map(source=>source.id),receivedEvidence,
+    requiresConfirmation:Boolean(receivedEvidence||current.amlDecision?.action==='return')});
+   state.extraRuns.push(replay);
+   if(queueReview&&amlCanReviewRun(current,replay))
+    state.overrides[current.id]={...state.overrides[current.id],reviewRunId:replay.id};
+   audit('AML evidence check',current.id,'Execution '+replay.id+' recorded'+(r?' from '+r.id:'.'));
+   if(!save())return;
+   get('detail-dialog').close();
+   go('run/'+replay.id+'/trace');
+  });
+  return;
+ }
  const id='REPLAY-'+(state.extraRuns.length+1);
  state.extraRuns.push({id,agent:a.id,caseId:c.id,status:'Completed',cost:.42,ms:1080,at:today,connector:r?.connector||c.connector,model:'Fast model',attempt:(r?.attempt||0)+1});
  audit('Read-only replay',id,'Evidence lookup for '+c.id+'. No bank write.');
@@ -3826,6 +4122,7 @@ function dispatch(action,arg=''){
   case 'role':showDialog('Switch workspace role',kv([['Current role',esc(state.role)],['Available roles','Leadership can review performance. Operations reviewers can approve or decline cases. Technology operators can inspect integration tests.']])+'<div class="actions page-section">'+['Leadership','Operations reviewer','Technology operator'].map(x=>btn(x,'set-role',x,x===state.role?'primary':'')).join('')+'</div>');return;
   case 'set-role':state.role=arg;persist();get('detail-dialog').close();render();toast('Switched to '+arg);return;
   case 'review-case':{
+   if(arg===amlCaseId){syncAmlReviewState();showAmlReview(caseById(arg));return;}
    const c=caseById(arg);if(!c)return;
    const a=agent(c.agent);
     const footer=state.role==='Operations reviewer'?btn('Approve outcome','case-decision',arg+'|accept','primary')+btn('Return for review','case-decision',arg+'|return',''):
@@ -3836,6 +4133,7 @@ function dispatch(action,arg=''){
   case 'review-role':state.role='Operations reviewer';persist();render();dispatch('review-case',arg);return;
   case 'case-decision':{
    const [id,op]=arg.split('|'),c=caseById(id);
+   if(id===amlCaseId){showAmlReview(c);return;}
    if(!c||c.status!=='Needs review'||state.role!=='Operations reviewer'){toast('An eligible pending case and reviewer role are required.');return;}
    const accepted=op==='accept';
    state.overrides[id]={status:accepted?'Resolved':'Open',decision:accepted?'Approved':'Returned',reviewer:state.role,summary:accepted?'The reviewer approved the outcome. The approval receipt and supporting evidence are attached.':c.summary,originalSummary:c.originalSummary||c.summary,receipt:accepted?'Bank receipt · '+id:'Returned to the case owner'};
@@ -3858,12 +4156,51 @@ function dispatch(action,arg=''){
    get('detail-dialog').close();persist();render();toast('Draft '+draft.status.toLowerCase());return;
   }
   case 'queue-case':{
+   if(arg===amlCaseId){
+    updateAmlCase((c,save)=>{
+     const run=amlCaseRuns().find(run=>amlCanReviewRun(c,run));
+     if(c.status!=='Open'||!run||run.id===c.amlDecision?.runId){
+      toast('Attach the requested evidence and run a fresh check before re-submitting.');
+      return;
+     }
+     state.overrides[c.id]={...state.overrides[c.id],status:'Needs review',reviewRunId:run.id};
+     audit('AML review packet queued',c.id,'Execution '+run.id+' is ready for review.');
+     if(!save())return;
+     render();
+     toast('Case sent to the review queue');
+    });
+    return;
+   }
    const c=caseById(arg);if(!c||c.status!=='Open') {toast('Resolve the current exception before requesting review.');return}
    state.overrides[arg]={status:'Needs review'};audit('Queued for review',arg,'The approval queue now includes the case.');
    persist();render();toast('Case sent to the review queue');return;
   }
+  case 'aml-incoming-evidence':showAmlIncomingEvidence();return;
+  case 'aml-view-pipeline':{
+   const panel=get('pipeline-step-detail')?.closest('.aml-pipeline');
+   panel?.querySelector('[aria-current="step"]')?.focus({preventScroll:true});
+   panel?.scrollIntoView({block:'start'});
+   return;
+  }
+  case 'aml-attach-evidence':{
+   updateAmlCase((c,save)=>{
+    if(c.status!=='Open'||c.amlDecision?.action!=='return'||String(c.amlDecision.at)!==arg||amlReceivedConfirmation(c)){
+     toast('Open the current evidence request before attaching a record.');return;
+    }
+    const version=String(Number(c.amlReceivedEvidence?.version||0)+1);
+    const received={...amlClearingConfirmation,at:Date.now(),version};
+    state.overrides[c.id]={...state.overrides[c.id],amlReceivedEvidence:received};
+    audit('AML evidence received',c.id,received.title+' · '+received.reference+' · version '+version);
+    if(!save())return;
+    get('detail-dialog').close();
+    go('case/'+c.id+'/approvals');
+    toast('Clearing confirmation attached');
+   });
+   return;
+  }
   case 'evidence':{
-   const [id,type]=arg.split('|'),c=caseById(id);if(!c)return;
+   const [id,type,runId]=arg.split('|'),c=caseById(id);if(!c)return;
+   if(id===amlCaseId&&runId){showAmlEvidence(type,runId);return;}
    const a=agent(c.agent),title=type==='request'?'Original request':type==='bank'?'Bank record excerpt':'Agent evidence summary';
    showDialog(title,'<article class="doc-sheet"><div class="micro">Federal Bank · Case evidence</div><h3>'+esc(c.name)+'</h3>'+
     kv([['Reference',esc(c.id)],['Recorded',at(c.at)+' · '+time(c.at)],['Source',esc(type==='request'?c.channel:type==='bank'?connector(c.connector).name:a.name)],['Observation',esc(type==='agent'?a.summary:c.originalSummary||c.summary)],['Scope','Masked bank record']])+'</article>');return;
@@ -3892,14 +4229,14 @@ function dispatch(action,arg=''){
   }
   case 'agent-test':{
    const a=agent(arg);if(!a)return;
-   const c=allCases().find(x=>x.agent===arg&&x.featured);
+   const c=arg===amlAgentId?caseById(amlCaseId):allCases().find(x=>x.agent===arg&&x.featured);
    const primary=connector(c?.connector||a.dependencies.find(x=>x!=='c01')||'c01');
    showDialog('Test · '+a.name,kv([['Trigger',esc(a.trigger)],['Case scenario',esc(a.example)],['Source interface',link(esc(primary.name),'connector/'+primary.id)],['Bank boundary',esc(a.approval)],['Test result','The read-only check will be linked to the case. Changes require separate approval.']])+
     '<div class="actions page-section">'+btn('Run read-only check','agent-run',arg,'primary')+'</div>');return;
   }
   case 'agent-run':{
    const a=agent(arg);if(!a)return;
-   let c=allCases().find(x=>x.agent===arg&&x.featured);
+   let c=arg===amlAgentId?caseById(amlCaseId):allCases().find(x=>x.agent===arg&&x.featured);
    if(!c){
     const id='FBC-T'+(100+state.createdCases.length);
     c={id,agent:a.id,branch:a.branch,name:''+a.workflow,owner:a.approval,status:'Open',summary:a.example,
@@ -3928,6 +4265,11 @@ document.addEventListener('click',e=>{
 });
 document.addEventListener('change',e=>{
  const el=e.target;if(el.dataset.query){if(compactLayout.matches)restoreFilter=el.dataset.query;const p=new URLSearchParams(params);if(el.value)p.set(el.dataset.query,el.value);else p.delete(el.dataset.query);if(el.dataset.query==='branch'&&el.value&&agent(p.get('agent'))?.branch!==el.value)p.delete('agent');go(el.dataset.route+(p.size?'?'+p:''));return;}
+ if(el.matches('[data-pipeline-attempt]')){
+  restoreFilter='pipeline-attempt';
+  go(scopedUrl('case/'+amlCaseId+'/case',{run:el.value}));
+  return;
+ }
  const key=el.dataset.filter;if(!key)return;
  if(key==='marketBranch'){go('marketplace/'+el.value);return}
  if(key==='range'){state.range=Number(el.value);persist()}else filters[key]=el.value;
@@ -3941,13 +4283,21 @@ document.addEventListener('input',e=>{
  page=0;render();const target=document.querySelector('[data-search="'+key+'"]');target?.focus();target?.setSelectionRange(pos,pos);
 });
 document.addEventListener('submit',e=>{
- const f=e.target;if(!f.matches('[data-assistant-form]'))return;e.preventDefault();
+ const f=e.target;
+ if(f.matches('[data-aml-review]')){
+  e.preventDefault();
+  const fields=new FormData(f);
+  recordAmlDecision(f.dataset.amlReview,e.submitter?.value,String(fields.get('note')||'').trim(),String(fields.get('brief')||'').trim());
+  return;
+ }
+ if(!f.matches('[data-assistant-form]'))return;e.preventDefault();
  const text=String(new FormData(f).get('message')||'').trim();if(text){dispatch(f.dataset.command||'assistant-message',text);get('staffQuestion')?.focus()}
 });
 function renderRoute(){
  const oldRoute=route,oldScroll=window.scrollY;
  const wasFunction=navGroup(tab)==='functions';
  const activatingTab=document.activeElement?.closest('.ab-stages a, .ab-next, .aop-tabs a')?.hash===location.hash;
+ const activatingStage=document.activeElement?.closest('[data-pipeline-stage], [data-open-pipeline]')?.hash===location.hash;
  readRoute();
  if(tab==='integrations'&&sub==='lab'){
   const scenario=params.get('scenario'), channel=params.get('channel');
@@ -3964,7 +4314,14 @@ function renderRoute(){
  const restored=restoreTabPosition?.hash===currentHash()?restoreTabPosition.scroll:null;
  const filter=restoreFilter;
  restoreTabPosition=null;restoreFilter=null;
- if(compactLayout.matches&&filter&&oldRoute===route){
+ if(filter==='pipeline-attempt'){
+  document.querySelector('[data-pipeline-attempt]')?.focus({preventScroll:true});
+  window.scrollTo(0,oldScroll);
+ }else if(activatingStage){
+  const stage=get('pipeline-step-detail');
+  stage?.focus({preventScroll:true});
+  stage?.scrollIntoView({block:'nearest'});
+ }else if(compactLayout.matches&&filter&&oldRoute===route){
   document.querySelector('[data-query="'+CSS.escape(filter)+'"]')?.focus({preventScroll:true});
   window.scrollTo(0,oldScroll);
  }else if(restored!==null)window.scrollTo(0,restored);
@@ -3976,6 +4333,9 @@ function renderRoute(){
  }
 }
 window.addEventListener('hashchange',renderRoute);
+window.addEventListener('storage',event=>{
+ if(event.key===amlStateKey&&!get('detail-dialog').open)render();
+});
 window.addEventListener('resize',()=>requestAnimationFrame(drawCharts));
 compactLayout.addEventListener('change',()=>{syncPhoneAssistant();updatePhoneViewport()});
 window.visualViewport?.addEventListener('resize',updatePhoneViewport);
@@ -4164,7 +4524,8 @@ window.startControlTower=()=>{
     }
     const opened=periods(cs,()=>true),done=periods(cs,c=>!isOpen(c));
     const focus=domainMeasures[b.id];
-    return banner+menu+'<div class="grid grid-4">'+metric(esc(d.outcome),number(resolved.length),'Verified unique cases in selected period','CircleCheck',qs('cases/all',{branch:b.id,status:'Resolved'}),'teal')+
+    return banner+menu+(b.id==='governance'?'<div class="actions page-section">'+actionLink('AML transaction monitoring','agent/'+amlAgentId)+'</div>':'')+
+     '<div class="grid grid-4">'+metric(esc(d.outcome),number(resolved.length),'Verified unique cases in selected period','CircleCheck',qs('cases/all',{branch:b.id,status:'Resolved'}),'teal')+
      metric('Waiting for approval',number(count(cs,pending)),'Decision required from bank staff','ClipboardCheck',qs('cases/all',{branch:b.id,status:'Needs review'}),'amber')+
      metric('Run attempts',number(rs.length),'Technical executions and retries','Activity',runsUrl('branch',b.id),'plum')+
      metric('Active agents',as.filter(running).length+' of '+as.length,'Mapped deployments','Blocks','function/'+b.id+'/performance')+'</div>'+
@@ -4421,6 +4782,7 @@ window.startControlTower=()=>{
       '<div><h3>' + esc(sample?.name || 'Test scenario') + '</h3><p>' + esc(sample ? sample.id + ' · ' + sample.owner : 'Agent catalogue') + '</p></div>' +
       (sample ? badge(sample.status) : badge('Scenario template','gray')) + '</div><p>' + esc(story) + '</p>' +
       '<div class="mr-actions">' + (sample ? actionLink('Open linked case', 'case/'+sample.id) : '') +
+      (a.id===amlAgentId ? actionLink('Open caseload',casesUrl('agent',a.id)) : '') +
       '</div></div>';
   }
   function useCases(a, sample) {
@@ -4485,7 +4847,7 @@ window.startControlTower=()=>{
     const current = deployment(a.id);
     const rs = runsInWindow().filter(r => r.agent === a.id);
     const cases = allCases().filter(c => c.agent === a.id);
-    const sample = cases.find(c=>c.featured) || cases[0];
+    const sample = a.id===amlAgentId ? caseById(amlCaseId) : cases.find(c=>c.featured) || cases[0];
     const active = ['profile','dependencies','runs','config'].includes(extra) ? extra : 'profile';
     const screens = {
       profile:()=>useCases(a,sample), dependencies:()=>dataConnections(a),
@@ -4837,7 +5199,8 @@ window.startControlTower=()=>{
     const failures=count(all,r=>r.status==='Failed'), awaiting=count(all,r=>r.status==='Waiting review'),
       blocked=count(all,r=>r.status==='Blocked'), retries=count(all,isRetry);
     const groupCounts=['Completed','Waiting review','Running','Failed','Blocked'].map(s=>[s,count(filtered,r=>r.status===s),scopePath('runs','all',{status:s},true)]);
-    const trend=sampleSeries(filtered,()=>true), disrupted=sampleSeries(filtered,isInterrupted);
+    const end=endOfRunWindow(all);
+    const trend=sampleSeries(filtered,()=>true,'at',end), disrupted=sampleSeries(filtered,isInterrupted,'at',end);
     const completion=pct(count(filtered,r=>r.status==='Completed'),filtered.length);
     const sumCost=filtered.reduce((sum,r)=>sum+r.cost,0);
     const titles={all:'Execution ledger',failed:'Failed attempts',review:'Waiting for a bank decision',blocked:'Blocked attempts',retries:'Retries and read-only replays'};
@@ -4874,6 +5237,163 @@ window.startControlTower=()=>{
     ];
     return '<ol class="ops-stage-list">'+steps.map(([title,detail,tone])=>'<li class="'+tone+'"><span class="ops-stage-dot">'+icon(tone==='done'?'CircleCheck':tone==='current'?'ClipboardCheck':'Clock3')+'</span><div><strong>'+
       esc(title)+'</strong><small>'+esc(detail)+'</small></div></li>').join('')+'</ol>';
+  }
+
+  function durationLabel(ms) {
+    if(!Number.isFinite(ms)||ms<0)return '—';
+    if(ms<1000)return number(Math.round(ms))+' ms';
+    if(ms<60000)return (ms/1000).toFixed(1)+' s';
+    const seconds=Math.round(ms/1000);
+    return Math.floor(seconds/60)+' m '+seconds%60+' s';
+  }
+
+  const traceTime=new Intl.DateTimeFormat('en-IN',{
+    day:'numeric',month:'short',hour:'2-digit',minute:'2-digit',second:'2-digit',
+    fractionalSecondDigits:3,hour12:false,timeZone:'UTC',timeZoneName:'short'
+  });
+
+  function stageTiming(stage) {
+    if(Number.isFinite(stage.startedAt)&&Number.isFinite(stage.finishedAt))
+      return durationLabel(stage.finishedAt-stage.startedAt);
+    if(stage.status==='Running'&&Number.isFinite(stage.startedAt))
+      return durationLabel(Math.max(0,Date.now()-stage.startedAt));
+    return '—';
+  }
+
+  function selectedStage(run) {
+    return run.stages.find(s=>s.id===params.get('stage'))||
+      run.stages.find(s=>s.status==='Blocked'||s.status==='Failed')||
+      run.stages.find(s=>s.id==='analyse')||run.stages[0];
+  }
+
+  function stageRecords(run,ids=[]) {
+    const records=run.evidence.filter(source=>ids.includes(source.id));
+    return records.map(source=>amlEvidenceButton(source,run)).join('');
+  }
+
+  const amlCoverage=run=>number(run.evidence.length)+' of '+number(run.result.requiredRecords||amlSources.length);
+
+  function agentPipeline(run,items=[]) {
+    const stage=selectedStage(run);
+    const onCase=items.length>0;
+    const trace=scopedUrl(rPath(run.id),{stage:stage.id});
+    const stagePath=id=>onCase
+      ?scopedUrl(cPath(run.caseId),{run:run.id,stage:id})
+      :scopedUrl(rPath(run.id),{stage:id});
+    const selector=onCase?'<label class="aml-attempt-selector"><span>Execution attempt</span>'+
+      '<select data-pipeline-attempt>'+opt(items.map(r=>[r.id,'Attempt '+r.attempt+' · '+r.status+' · '+r.id]),run.id)+'</select></label>':'';
+    const steps=run.stages.map((step,i)=>'<li><a class="aml-pipeline-step" data-pipeline-stage="'+esc(step.id)+
+      '" href="#'+esc(stagePath(step.id))+'" aria-label="'+esc(step.label+' · '+step.status+' · '+stageTiming(step))+
+      '" '+(step.id===stage.id?'aria-current="step"':'')+'><span class="aml-step-index">'+(i+1)+'</span>'+
+      '<strong>'+esc(step.label)+'</strong><span class="aml-step-reading">'+badge(step.status)+'<span>'+esc(stageTiming(step))+
+      '</span></span></a></li>');
+    const sources=stageRecords(run,stage.evidenceIds);
+    const details=kv([
+      ['Started',stage.startedAt?esc(traceTime.format(stage.startedAt)):'—'],
+      ['Finished',stage.finishedAt?esc(traceTime.format(stage.finishedAt)):'—'],
+      ['Input',esc(stage.input||'—')],
+      ...(stage.connector?[['Source',link(esc(systemName(stage.connector)),'connector/'+stage.connector)]]:[]),
+      [stage.reason?'Reason':'Output',esc(stage.reason||stage.output||'—')],
+      ...(stage.outputRef?[['Output reference',link(esc(stage.outputRef),rPath(run.id,'io'))]]:[])
+    ]);
+    const controls=selector+(onCase?'<a class="btn" data-open-pipeline href="#'+esc(trace)+'">Open full trace</a>':'');
+    return '<div class="aml-pipeline">'+section('Agent pipeline',
+      '<ol class="aml-pipeline-steps" aria-label="Execution stages">'+steps.join('')+'</ol>'+
+      '<article class="aml-stage-detail" id="pipeline-step-detail" tabindex="-1" aria-labelledby="pipeline-step-title">'+
+       '<div class="between"><h3 id="pipeline-step-title">'+esc(stage.label)+'</h3>'+badge(stage.status)+'</div>'+
+       details+(sources?'<div class="actions aml-record-links">'+sources+'</div>':'')+'</article>',
+      esc(run.id+' · '+run.workflowVersion+' · '+run.status+' · '+durationLabel(run.ms)+' elapsed'),
+      controls?'<div class="actions aml-pipeline-actions">'+controls+'</div>':'')+'</div>';
+  }
+
+  function amlFindings(run) {
+    const ordered=run.result.findings.map(f=>'<article class="aml-finding"><h3>'+esc(f.title)+'</h3><p>'+esc(f.detail)+
+      '</p><div class="actions aml-record-links">'+stageRecords(run,f.evidenceIds)+'</div></article>').join('');
+    return '<div class="aml-findings">'+ordered+'</div>';
+  }
+
+  function amlCaseOverview(c,a,runs,selected) {
+    const analysis=runs.find(run=>run.status==='Completed')||selected;
+    const request=c.status==='Open'&&c.amlDecision?.action==='return'?c.amlDecision.note:'';
+    const action=c.status==='Needs review'?btn('Review decision','review-case',c.id,'primary'):
+      c.status==='Resolved'?actionLink('View decision receipt',cPath(c.id,'approvals'),'primary'):
+      request?actionLink('Open evidence request',cPath(c.id,'approvals'),'primary'):'';
+    return '<div class="ops-split aml-case-summary">'+section('AI case brief',
+      '<div class="ops-brief"><p>'+esc(analysis.result.summary)+'</p>'+amlFindings(analysis)+'</div>',
+      'Findings from '+esc(analysis.id)+' · '+esc(analysis.result.dataWindow))+
+      section('Review readiness','<div class="ops-brief">'+kv([
+        ['Case owner',esc(c.owner)],['Assigned agent',link(esc(a.name),'agent/'+a.id)],
+        ['Evidence coverage · '+esc(selected.id),amlCoverage(selected)+' required records'],
+        ['Opened',esc(dateTime(c.at))]
+      ])+'<div class="ops-next">'+glyph('ClipboardCheck','amber')+'<div><h3>'+
+        (request?'Evidence requested':c.status==='Resolved'?'Disposition recorded':'Recommended next action')+
+        '</h3><p>'+esc(request||(c.status==='Resolved'?c.amlDecision?.note:analysis.result.recommendation))+'</p></div></div>'+
+      '<div class="actions">'+action+actionLink('Open evidence',scopedUrl(cPath(c.id,'evidence'),{run:selected.id}))+'</div></div>')+'</div>'+
+      agentPipeline(selected,runs);
+  }
+
+  function amlCaseEvidence(c,runs) {
+    const r=runs.find(run=>run.id===params.get('run'))||runs.find(run=>run.status==='Completed')||runs[0];
+    return '<div class="ops-split">'+section('Evidence bundle','<div class="ops-evidence-list">'+
+      r.evidence.map(item=>'<article>'+glyph('FileText')+'<div><strong>'+esc(item.title)+'</strong><p>'+esc(item.source)+
+        '</p><small>'+esc(item.reference+' · version '+item.version)+'</small></div>'+amlEvidenceButton(item,r)+'</article>').join('')+
+      '</div>','Records captured on '+esc(r.id))+
+      section('Coverage and review brief',kv([
+        ['Case',esc(c.id)],['Data window',esc(r.result.dataWindow)],
+        ['Source coverage',amlCoverage(r)+' records'],
+        ['Missing evidence',esc(r.result.missing.join(', ')||'None flagged')],
+        ['Review brief',esc(r.result.brief||r.result.summary)]
+      ])+'<div class="actions page-section">'+actionLink('Open linked execution',rPath(r.id))+'</div>')+'</div>';
+  }
+
+  function amlCaseApproval(c,runs) {
+    const decision=c.amlDecision;
+    const returned=c.status==='Open'&&decision?.action==='return';
+    const eligible=runs.find(run=>amlCanReviewRun(c,run));
+    const r=returned?(eligible||runs[0]):(runs.find(run=>run.id===c.reviewRunId)||eligible);
+    const received=amlReceivedConfirmation(c);
+    let action='';
+    if(c.status==='Needs review')action=btn('Review decision','review-case',c.id,'primary');
+    else if(returned){
+      if(eligible&&eligible.id!==decision.runId)action=btn('Queue for bank review','queue-case',c.id,'primary');
+      else if(received)action=btn('Run evidence check','agent-run',amlAgentId,'primary');
+      else action=btn('Review incoming evidence','aml-incoming-evidence','','primary');
+    }
+    const next=returned
+      ?(received?'The clearing confirmation is attached. Include it in the review packet.':'Payments Operations owns the request for the clearing confirmation.')
+      :'Review the source records and the generated brief.';
+    return '<div class="ops-split">'+section('Decision packet',kv([
+      ['Case state',badge(c.status)],['Review team',esc(c.owner)],
+      ['Attempt',r?link(esc(r.id),rPath(r.id,'io')):'—'],
+      ['Original review brief',esc(r?.result.brief||'Awaiting an investigation brief.')],
+      ['Source records',r?link('Open evidence for '+esc(r.id),scopedUrl(cPath(c.id,'evidence'),{run:r.id})):'—'],
+      ...(returned&&received?[['Incoming evidence',esc(received.title+' · '+received.reference+' · version '+received.version)]]:[])
+    ])+(r?.result.findings.length?amlFindings(r):'')+'<div class="actions page-section">'+action+'</div>',next)+
+      section('Decision and receipt',decision?kv([
+        ['Decision',badge(decision.action==='resolve'?'Approved':'Returned')],
+        ['Reviewer',esc(decision.reviewer)],['Recorded',esc(dateTime(decision.at))],
+        [decision.action==='return'?'Requested evidence':'Reviewer note',esc(decision.note)],
+        ['Reviewed attempt',link(esc(decision.runId),rPath(decision.runId,'io'))],
+        ...(decision.revision?[['Revised review brief',esc(decision.revision)]]:[]),
+        ['Receipt',esc(decision.receipt||'Returned to '+c.owner)]
+      ]):empty('The reviewer’s decision will appear here once recorded.'))+'</div>';
+  }
+
+  function amlCaseActivity(c,runs) {
+    const events=[
+      ...state.audit.filter(event=>event.target===c.id).map(event=>({
+        time:Date.parse(event.at),event:event.action,actor:event.actor,detail:esc(event.detail)+
+          (event.runId?' · '+link(esc(event.runId),rPath(event.runId,'io')):'')+
+          (event.revision?'<p>Revised review brief: '+esc(event.revision)+'</p>':'')+
+          (event.receipt?'<p>'+esc(event.receipt)+'</p>':'')
+      })),
+      ...runs.map(run=>({time:run.finishedAt,event:'Attempt '+run.attempt,actor:'AML Monitoring',
+        detail:link(esc(run.id),rPath(run.id))+' · '+esc(run.status)})),
+      {time:c.at,event:'Alert group received',actor:c.channel,detail:esc(amlSources[0].reference)}
+    ].sort((a,b)=>b.time-a.time);
+    return section('Activity history',table(['Event','Recorded at','Recorded by','Evidence or outcome'],
+      events.map(event=>[esc(event.event),esc(dateTime(event.time)),esc(event.actor),event.detail])),
+      'Case decisions and technical attempts.');
   }
 
   function caseEvidence(c,a,co) {
@@ -4916,10 +5436,19 @@ window.startControlTower=()=>{
     if(!a || !co) return cases();
     const runs=allRuns().filter(r=>r.caseId===c.id), current=['case','evidence','execution','approvals','history'].includes(extra)?extra:'case';
     const next=statusCopy[c.status]||statusCopy.Open;
-    const queueUrl=scopePath('cases','all',{branch:c.branch});
+    const isAml=c.id===amlCaseId;
+    const selected=isAml?(runs.find(run=>run.id===params.get('run'))||runs[0]):null;
+    const scope=selected&&params.has('run')?{run:selected.id}:null;
+    if(scope&&params.has('stage'))scope.stage=selectedStage(selected).id;
+    const queueUrl=isAml?casesUrl('agent',c.agent):scopePath('cases','all',{branch:c.branch});
     const back=actionLink('Back to cases',queueUrl);
     let content='';
-    if (current==='evidence') content=caseEvidence(c,a,co);
+    if(isAml&&current!=='execution'){
+      if(current==='evidence')content=amlCaseEvidence(c,runs);
+      else if(current==='approvals')content=amlCaseApproval(c,runs);
+      else if(current==='history')content=amlCaseActivity(c,runs);
+      else content=amlCaseOverview(c,a,runs,selected);
+    }else if (current==='evidence') content=caseEvidence(c,a,co);
     else if (current==='execution') content=section('Linked executions',executionRows(runs,new Map([[c.id,c]])),'Each execution attempt has its own technical result.');
     else if (current==='approvals') content=caseApproval(c,a);
     else if (current==='history') content=caseActivity(c,runs);
@@ -4932,12 +5461,13 @@ window.startControlTower=()=>{
         ['Assigned agent',link(esc(a.name),'agent/'+a.id)],['Bank connector',link(esc(co.name),'connector/'+co.id)],['Opened',dateTime(c.at)]]))+'</div>'+
       section('Case progression',caseStages(c,runs),'Bank approval and outcome follow the evidence captured on this case.')+
       section('Recent execution attempts',executionRows(runs.slice(0,4),new Map([[c.id,c]])),'Technical traces linked to the business record.',link('View all →',cPath(c.id,'execution')));
-    return wrap(header(c.id+' · '+branchName(c.branch),c.name,'Assigned to '+c.owner+'. '+deadlineLabel(c)+'.',
-      btn(icon('Sparkles')+' Ask about this case','assistant-toggle')+back,'ClipboardList')+
+    return wrap(header(c.id+' · '+branchName(c.branch),c.name,(c.subject?c.subject+' · ':'')+'Assigned to '+c.owner+'. '+deadlineLabel(c)+'.',
+      (isAml&&current==='case'?btn('View pipeline','aml-view-pipeline'):'')+btn(icon('Sparkles')+' Ask about this case','assistant-toggle')+back,'ClipboardList')+
       '<div class="ops-record-ribbon">'+badge(c.status)+badge(c.priority+' priority',c.priority==='High'?'warn':'gray')+
       '<span>'+icon('Files')+number(runs.length)+' linked '+(runs.length===1?'attempt':'attempts')+'</span>'+
       (c.receipt?'<span>'+icon('CircleCheck')+esc(c.receipt)+'</span>':'')+'</div>'+
-      tabs([['case','Case overview'],['evidence','Evidence & records'],['execution','Runs'],['approvals','Approvals'],['history','Activity']],current)+content);
+      tabs([['case','Case overview'],['evidence','Evidence & records'],['execution','Runs'],['approvals','Approvals'],['history','Activity']],
+        current,scope?{case:scope,evidence:scope,execution:scope}:{})+content);
   }
 
   function runTrace(r,c,a,co,siblings) {
@@ -4957,15 +5487,27 @@ window.startControlTower=()=>{
     ];
     const entries='<ol class="ops-trace">'+stages.map(([title,description,label,tone,url],i)=>'<li><span class="ops-stage-dot '+tone+'">'+icon(i===2?'Cable':i===4?'ClipboardCheck':'Activity')+
       '</span><div><strong>'+esc(title)+'</strong><p>'+esc(description)+'</p></div><div>'+pill(label,tone,url)+'</div></li>').join('')+'</ol>';
-    const suggestion=runCopy[r.status]||['Inspect the case','The linked case records its current bank status.'];
-    const action=(failed||held)?btn('Prepare a read-only replay','replay-info',r.id,'primary'):
+    const traced=Array.isArray(r.stages)&&r.stages.length>0;
+    const suggestion=traced
+      ?[held?'Review the source hold':'Inspect the case',c.status==='Needs review'?'An Operations reviewer can inspect the current review packet.':'The case records the reviewer’s decision and any outstanding evidence request.']
+      :runCopy[r.status]||['Inspect the case','The linked case records its current bank status.'];
+    let action=(failed||held)?btn('Prepare a read-only replay','replay-info',r.id,'primary'):
       waiting?actionLink('Inspect bank approval',cPath(c.id,'approvals'),'primary'):actionLink('Open related case',cPath(c.id),'primary');
-    return '<div class="ops-split">'+section('Execution timeline',entries,'Workflow steps and bank system responses.')+
-      section('Operator handoff','<div class="ops-next compact">'+glyph(failed||held?'CircleAlert':'ClipboardList',failed||held?'amber':'teal')+
+    if(traced){
+      const related=scopedUrl(cPath(c.id),{run:r.id,stage:selectedStage(r).id});
+      action=(held||failed?'':actionLink('Open related case',related,'primary'))+
+        btn('Prepare a read-only replay','replay-info',r.id,held||failed?'primary':'')+
+        (held||failed?actionLink('Open related case',related):'')+
+        (c.status==='Needs review'?actionLink('Inspect bank approval',cPath(c.id,'approvals')):'');
+    }
+    const handoff=section('Operator handoff','<div class="ops-next compact">'+glyph(failed||held?'CircleAlert':'ClipboardCheck',failed||held?'amber':'teal')+
         '<div><h3>'+esc(suggestion[0])+'</h3><p>'+esc(suggestion[1])+'</p></div></div>'+kv([
           ['Related case',link(esc(c.id+' · '+c.name),cPath(c.id))],['Current bank state',badge(c.status)],
           ['Bank system',link(esc(co.name),'connector/'+co.id)],['Case owner',esc(c.owner)]
-        ])+'<div class="actions page-section">'+action+'</div>','Review status and evidence before taking action.')+'</div>'+
+        ])+'<div class="actions page-section">'+action+'</div>','Review status and evidence before taking action.');
+    const trace=traced?agentPipeline(r)+handoff:
+      '<div class="ops-split">'+section('Execution timeline',entries,'Stage timings unavailable for this attempt. The recorded run duration is shown above.')+handoff+'</div>';
+    return trace+
       section('Other attempts on this case',
         executionRows(siblings.filter(next=>next.id!==r.id),new Map([[c.id,c]])),
         'Retries remain visible as separate traces.');
@@ -4978,7 +5520,20 @@ window.startControlTower=()=>{
     if(!a || !c || !co) return runs();
     const current=['trace','io','cost'].includes(extra)?extra:'trace', siblings=allRuns().filter(v=>v.caseId===r.caseId);
     let body;
-    if(current==='io') body='<div class="ops-split">'+section('Input and bank scope',kv([
+    if(current==='io'&&r.result)body='<div class="ops-split">'+section('Recorded inputs',kv([
+      ['Case',link(esc(c.id+' · '+c.name),cPath(c.id))],['Data window',esc(r.result.dataWindow)],
+      ['Evidence coverage',amlCoverage(r)+' required records'],
+      ['Source records',stageRecords(r,r.result.evidenceIds)]
+    ]))+
+      section('Investigation result',kv([
+        ['Attempt result',badge(r.status)],['Summary',esc(r.result.summary)],
+        ['Coverage gap',esc(r.result.missing.join(', ')||'None flagged')],
+        ['Recommended action',esc(r.result.recommendation)],
+        ['Review brief',esc(r.result.brief||'Awaiting the missing source record.')],
+        ...(r.result.brief?[['Brief reference',esc(r.id+'/brief')]]:[]),
+        ['Bank case state',badge(c.status)],['Business receipt',esc(c.receipt||'Awaiting bank disposition')]
+      ])+(r.result.findings.length?amlFindings(r):''))+'</div>';
+    else if(current==='io') body='<div class="ops-split">'+section('Input and bank scope',kv([
         ['Case',link(esc(c.id+' · '+c.name),cPath(c.id))],['Trigger',esc(a.trigger)],
         ['Allowed records',esc(a.sources)],['Dependency',link(esc(co.name),'connector/'+co.id)]
       ]),'Record references and the data contract for this workflow.')+
@@ -4992,15 +5547,16 @@ window.startControlTower=()=>{
       ['Elapsed',amount(r.ms),'Time recorded on this attempt','Clock3','','plum'],
       ['Attempt number',number(r.attempt),isRetry(r)?'Retry or replay':'First attempt','Activity','','']
     ])+section('Versions and controls',kv([
-      ['Agent',link(esc(a.name),'agent/'+a.id)],['Model profile',esc(r.model)],['Agent release','Release 2.0'],
+      ['Agent',link(esc(a.name),'agent/'+a.id)],['Model profile',esc(r.model)],['Agent release',esc(r.workflowVersion||'Release 2.0')],
       ['Policy profile','Bank workflow approval policy'],['Connector',link(esc(co.name),'connector/'+co.id)],['Case',link(esc(c.id),cPath(c.id))]
     ]),'Release, model and connector used by this run.');
     else body=runTrace(r,c,a,co,siblings);
     return wrap(header(r.id+' · '+(isRetry(r)?'Retry or replay':'First attempt'),'Execution '+r.id,
-      a.name+' · '+c.name,actionLink('Open case',cPath(c.id))+actionLink('All agent runs','runs/all'),'Activity')+
-      '<div class="ops-record-ribbon">'+badge(r.status)+'<span>'+icon('Clock3')+esc(amount(r.ms))+'</span><span>'+
+      a.name+' · '+c.name,actionLink('Open case',r.stages?scopedUrl(cPath(c.id),{run:r.id}):cPath(c.id))+actionLink('All agent runs','runs/all'),'Activity')+
+      '<div class="ops-record-ribbon">'+badge(r.status)+'<span>'+icon('Clock3')+esc(r.stages?durationLabel(r.ms):amount(r.ms))+'</span><span>'+
       icon('Wallet')+esc(rupee(r.cost))+' estimated</span><span>'+icon('Files')+link(esc(c.id),cPath(c.id))+'</span></div>'+
-      tabs([['trace','Execution trace'],['io','Inputs & outputs'],['cost','Cost & versions']],current)+body);
+      tabs([['trace','Execution trace'],['io','Inputs & outputs'],['cost','Cost & versions']],current,
+        r.stages&&params.has('stage')?Object.fromEntries(['trace','io','cost'].map(view=>[view,{stage:selectedStage(r).id}])):{})+body);
   }
 
   window.opsRework={cases,runs,caseDetail,runDetail};
@@ -5032,6 +5588,70 @@ window.startControlTower=()=>{
   .ops-stage-list small{display:block;font-size:10.5px;margin-top:4px}.ops-stage-dot{display:grid;place-items:center;border-radius:7px;width:26px;height:26px;background:#e2edfd;color:#1e59a4;flex:none}.ops-stage-dot .icon{width:15px;height:15px}.ops-stage-list .done .ops-stage-dot,.ops-stage-dot.good{background:#def1e8;color:#087650}.ops-stage-list .current .ops-stage-dot,.ops-stage-dot.warn{background:#ffedc3;color:#774702}.ops-stage-dot.bad{background:#fceaf0;color:#a4374c}
   .ops-trace li>div:first-of-type{flex:1;min-width:0}.ops-trace p{font-size:12px;margin-top:3px}.ops-evidence-list{display:grid;gap:9px}.ops-evidence-list article{display:flex;align-items:center;gap:10px;padding:10px;border:1px solid var(--line);border-radius:9px;background:#f8faff}.ops-evidence-list article>div{flex:1;min-width:0}.ops-evidence-list p,.ops-evidence-list small{font-size:11px}
   body.assistant-open .ops-filter-main{grid-template-columns:repeat(3,minmax(0,1fr))}body.assistant-open .ops-stage-list{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .aml-pipeline-actions{align-items:end;margin:0}
+  .aml-pipeline{scroll-margin-top:90px}
+  .aml-attempt-selector{display:grid;gap:4px;min-width:0}
+  .aml-attempt-selector span{color:var(--quiet);font-size:11px;font-weight:650}
+  .aml-attempt-selector select{font:inherit;color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:7px 9px;background:var(--paper);max-width:100%}
+  .aml-pipeline-steps{
+    list-style:none;margin:0;padding:0;display:grid;
+    grid-template-columns:repeat(6,minmax(0,1fr));gap:16px
+  }
+  .aml-pipeline-steps li{position:relative;min-width:0}
+  .aml-pipeline-steps li:not(:last-child)::after{
+    content:'›';position:absolute;left:calc(100% + 5px);top:50%;transform:translateY(-50%);
+    color:#8aa1bb;font-size:20px;line-height:1;pointer-events:none
+  }
+  .aml-pipeline-step{
+    display:grid;grid-template-rows:auto 1fr auto;align-items:start;gap:8px;
+    min-height:112px;height:100%;padding:11px;border:1px solid var(--line);
+    border-radius:9px;background:#f8fbff;color:var(--navy);overflow-wrap:anywhere
+  }
+  .aml-pipeline-step strong{font-size:13px;line-height:1.3}
+  .aml-pipeline-step:hover,.aml-pipeline-step[aria-current="step"]{
+    border-color:#77a8e8;background:#edf5ff;color:var(--navy);text-decoration:none
+  }
+  .aml-pipeline-step[aria-current="step"]{box-shadow:0 0 0 1px #77a8e8 inset}
+  .aml-step-index{
+    display:grid;place-items:center;width:22px;height:22px;border-radius:6px;
+    color:#205a9e;background:#e2edfd;font-weight:700;font-size:11px
+  }
+  .aml-step-reading{display:flex;align-items:center;gap:5px 8px;flex-wrap:wrap;font-size:11px;font-variant-numeric:tabular-nums}
+  .aml-step-reading .badge{font-size:10px;white-space:nowrap}
+  .aml-stage-detail{margin-top:13px;padding:13px 15px;background:#f5f9ff;border:1px solid #d9e8fb;border-radius:9px;scroll-margin-top:90px}
+  .aml-stage-detail .between{gap:8px}
+  .aml-record-links{margin-top:6px}
+  .aml-record-links .btn{white-space:normal;text-align:left}
+  .aml-stage-detail .aml-record-links,.aml-finding .aml-record-links{margin-bottom:0}
+  .aml-findings{display:grid;gap:10px}
+  .aml-finding{padding:11px 12px;border:1px solid var(--line);border-radius:8px;background:#f8fbff}
+  .aml-finding h3{font-size:13px}.aml-finding p{margin-top:3px;font-size:12px}
+  .aml-case-summary .ops-brief{gap:10px}
+  .aml-case-summary dl{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:14px}
+  .aml-case-summary dl .kv{min-width:0;overflow-wrap:anywhere}
+  .aml-case-summary .aml-finding .btn{min-height:28px;padding:5px 8px;font-size:11px}
+  @media(min-width:1101px){.aml-case-summary .aml-findings{grid-template-columns:repeat(2,minmax(0,1fr))}}
+  .aml-review-form{display:grid;gap:12px;margin-top:14px}
+  .aml-form-field{display:grid;gap:4px;color:var(--ink)}
+  .aml-form-field small{color:var(--quiet)}
+  .aml-form-field textarea{
+    width:100%;font:inherit;color:var(--ink);background:var(--paper);border:1px solid var(--line);
+    border-radius:8px;padding:9px;resize:vertical
+  }
+  .aml-review-edit summary{cursor:pointer;color:var(--blue);font-weight:650}
+  .aml-review-edit[open] summary{margin-bottom:8px}
+  .aml-review-form .actions{margin:0}
+  @media(max-width:1120px){
+    .aml-pipeline-steps{grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+    .aml-pipeline-steps li::after{display:none}
+  }
+  @media(max-width:767px){
+    .aml-pipeline .panel-head{flex-direction:column;align-items:flex-start}
+    .aml-pipeline-steps{grid-template-columns:1fr}
+    .aml-pipeline-step{grid-template-columns:auto minmax(0,1fr) auto;grid-template-rows:auto;align-items:center;min-height:48px;padding:8px}
+    .aml-step-reading{justify-content:end}
+    .aml-stage-detail{scroll-margin-top:58px}
+  }
   @media(max-width:1200px){.ops-filter-main{grid-template-columns:repeat(3,minmax(0,1fr))}}
   @media(max-width:1050px){body.assistant-open .ops-split,.ops-split{grid-template-columns:1fr}.ops-workflow{grid-template-columns:repeat(4,minmax(0,1fr))}}
   @media(max-width:760px){.ops-intro{align-items:flex-start;flex-direction:column;min-height:auto;padding:17px}.ops-actions{justify-content:flex-start}.ops-counters{grid-template-columns:repeat(2,minmax(0,1fr))}.ops-counter{padding:9px}.ops-counter strong{font-size:22px}.ops-counter small{font-size:10px}.ops-stat-top{font-size:10.5px}.ops-workflow,.ops-stage-list{grid-template-columns:repeat(2,minmax(0,1fr))}.ops-workflow>div{min-height:88px}.ops-section-head{padding:12px}.ops-filter-main,body.assistant-open .ops-filter-main{grid-template-columns:repeat(2,minmax(0,1fr));padding:10px 12px 4px}.ops-filter-meta,.ops-queue-tabs{padding-left:12px;padding-right:12px}.ops-panel .table-wrap{overflow:auto}.ops-panel table{min-width:630px}.ops-trace li{flex-wrap:wrap}.ops-trace li>div:last-child{padding-left:35px}.ops-record-ribbon{gap:8px}.ops-record-ribbon>span{font-size:11px}}
