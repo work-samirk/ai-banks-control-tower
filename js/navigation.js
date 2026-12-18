@@ -23,7 +23,7 @@ function sidebarLinks(active){
    (id===active?'aria-current="page"':'')+'>'+icon(ico)+'<span>'+label+'</span></a>').join('')+'</div>').join('');
 }
 const functionSectionNames={outcomes:'Business performance',performance:'Agents & deployments',queue:'Cases & decisions',dependencies:'Systems & access',spend:'Spend',controls:'Controls & evidence'};
-const caseSectionNames={case:'Case overview',evidence:'Evidence & records',execution:'Runs',approvals:'Approvals',history:'Activity'};
+const caseSectionNames={case:'Case overview',analysis:'Investigation',evidence:'Evidence & records',execution:'Runs',approvals:'Approvals',history:'Activity'};
 const runSectionNames={trace:'Trace',io:'Inputs & outputs',cost:'Cost & versions'};
 const governanceNames={trust:'Agent Trust Registry',grants:'Customer consent',policies:'Policies & approvals',evaluations:'Evaluations',regulatory:'Regulatory reporting',incidents:'Fraud & risk',audit:'Audit'};
 const usageNames={value:'Value',spend:'Spend',usage:'Spend',budget:'Budget',workflows:'Workflow usage',outcomes:'Operating outcomes',history:'Tracked runs',records:'Meter records',allocation:'Spend breakdown',exceptions:'Exceptions',quality:'Quality'};
@@ -35,7 +35,14 @@ function routeCrumbs(){
  const add=(label,href='')=>{if(label&&items.at(-1)?.[0]!==label)items.push([label,href]);};
  if(tab==='function'){add(branch(sub)?.short,'function/'+sub);add(functionSectionNames[extra]);}
  if(tab==='case'){add(sub,'case/'+sub);add(caseSectionNames[extra]);}
- if(tab==='runs')add(runQueueTitle(sub));
+ if(scenarioWorkspace()){
+  add(tab==='runs'?'Run scenarios':'Scenario cases',tab+'/scenarios');
+  if(sub==='scenario'){
+   const scenario=window.agentScenarios.get(extra);
+   const attempt=scenario?.runs.find(run=>run.id===params.get('attempt'))||scenario?.runs.at(-1);
+   add((tab==='runs'?attempt?.id:scenario?.caseId)||extra);
+  }
+ }else if(tab==='runs')add(runQueueTitle(sub));
  if(tab==='run'){
   const back=recordOrigin(), related=allRuns().find(item=>item.id===sub);
   if(back.startsWith('case/')&&related?.caseId===back.split('/')[1].split('?')[0]){
@@ -103,7 +110,7 @@ function originForRecord(anchor,origin){
 }
 function scrollLegacySection(){
  const indices={
-  case:{case:'case-summary',approvals:'case-approvals',evidence:'case-evidence',execution:'case-execution',history:'case-history'},
+  case:{case:'case-summary',analysis:'case-analysis',approvals:'case-approvals',evidence:'case-evidence',execution:'case-execution',history:'case-history'},
   function:{outcomes:'function-outcomes',performance:'function-performance',queue:'function-queue',dependencies:'function-dependencies',controls:'function-controls',spend:'function-spend'},
   run:{trace:'run-trace',io:'run-io',cost:'run-cost'},
   connector:{profile:'connector-profile',activity:'connector-activity',agents:'connector-agents'}
@@ -129,6 +136,7 @@ function screenHeadingForRoute(){
  return routeCrumbs().at(-1)?.[0]||'Professional Agents';
 }
 function recordRouteExists(){
+ if(scenarioWorkspace()&&sub==='scenario')return Boolean(window.agentScenarios.get(extra));
  const checks={case:()=>Boolean(caseById(sub)),run:()=>allRuns().some(item=>item.id===sub),function:()=>Boolean(branch(sub)),agent:()=>Boolean(agent(sub)),connector:()=>Boolean(connector(sub))};
  if(['risk','audit','incident'].includes(tab))return window.recordPreview?.exists(tab,sub);
  return !checks[tab]||checks[tab]();

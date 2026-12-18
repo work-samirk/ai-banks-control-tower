@@ -62,15 +62,31 @@ The approval checks require at least four of five regular tests and all three ri
 - `#case/FBC-1042/approvals` opens the settlement decision. Arjun Menon can record the approval and bank receipt. Undo is available before the receipt is recorded.
 - `#run/RUN-5100/trace`, `#run/RUN-5106/trace` and `#run/RUN-7402/trace` open the worked settlement, onboarding and AML traces.
 - `#governance/incidents` lists fraud alerts, stopped policy breaches, agent risk and incidents. Agent risk scores are shared with the Trust Registry.
-- Record links open a full drawer on the relevant list, for example `#cases/all?open=case:FBC-1042`. Reload preserves the record. Escape and browser Back close the drawer or return to the prior record. **Expand** opens the existing full-width route.
+- Case and run record links open a drawer on the relevant list, for example `#cases/all?open=case:FBC-1042`. Reload preserves the record. Escape and browser Back close the drawer or return to the prior record. **Expand** opens the full-width route. Professional Agents open directly on their own page.
 - Case and usage totals start at the 19 November to 18 December 2026 bank snapshot. New local decisions and cases join the current queues. Versions, seeded incidents and notice history use separate records.
+
+## Case-linked agent executions
+
+In **Cases & Approvals**, choose **Cases with runnable agents**. Open a case and use its workflow action. Professional Agents also links to those cases. The case keeps its original reference, shows the animated trace in **What the agents did**, and keeps reviewer actions under **Approvals**. **Agent Runs** shows each attempt and links back to the case.
+
+- **Merchant settlement `FBC-1042`.** Run the settlement check. As Arjun Menon, approve the ₹620 adjustment with a reason. The posting run confirms the receipt and closes the case.
+- **AML investigation `FBC-1066`.** Run the investigation. As Faisal Rahman, return the review for clearing evidence. Attach the clearing confirmation, run the evidence check again, and record the final disposition. The case retains both attempts.
+- **Staff training `FBC-2490`.** Verify certification. The agent checks the course requirement and its authority, records the learning-system confirmation, and closes the case.
+
+Reloading retains progress and decisions. Case-linked attempts appear in the operating queues and stay outside the reporting snapshot. Reset demo data from the Presenter menu to repeat the walkthrough.
+
+## AML investigation workspace
+
+Open `#case/FBC-1066/analysis` to review Nair Home Supplies. The investigation shows the selected attempt, its coverage, source-linked findings and the reviewer’s next action. Click a source to inspect that attempt’s masked record. Use Ask AI to ask about the findings, data covered or refund evidence. Its responses use the selected attempt’s local case records.
+
+Run the investigation, then return the case for the clearing confirmation as Faisal Rahman in Approvals. Attach the record and re-run. Open Investigation to see the new evidence and compare it with the earlier attempt. The approval and disposition stay in the existing case workflow.
 
 ## Phase 7 review guide
 
 | Area | Where to review | What to exercise |
 |---|---|---|
 | Record drawers | Cases, Runs, catalogue, Systems, Fraud & risk and Audit | Follow a linked case or attempt inside the drawer, use Back, reload the URL, and expand to the full-width record. Desktop drawers leave the queue usable. Phone drawers fill the screen. |
-| Catalogue | `#marketplace` | Use Banking functions, search, deployment status and autonomy filters together. On phones the functions appear in a dropdown. |
+| Catalogue | `#marketplace` | Use Banking functions, search, deployment status and autonomy filters together. View agent opens a full page with About, Performance and Versions. Return to the catalogue to pick up the same filters. |
 | Integrations | `#integrations/systems`, `#integrations/deliveries`, `#integrations/mcp`, `#integrations/channels` | Filter the health board, inspect a system’s dependencies and calls, progress a delivery recovery, and test MCP grants. Customer Journey Lab is available on both channels. |
 | Version control | `#agent/a05/versions` | Compare two releases. Request rollback for Complaints and grievances. Assign the decision to Kavya Iyer, the sample function manager for this workflow. The live version changes on approval. Existing open cases retain their assigned version. |
 | Emergency controls | `#overview` and `#governance/incidents` | As Divya Pillai, pause agents using Core banking and deposit servicing. Inspect the banner, cases marked Manual while paused and linked incident. Release after recording the recovery checklist. Anjali Thomas reviews the control independently in Cases & Approvals. |

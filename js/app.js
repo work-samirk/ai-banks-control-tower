@@ -603,7 +603,7 @@ function bars(items){
  }).join('')+'</div>';
 }
 let route='overview',tab='overview',sub='',extra='',params=new URLSearchParams();
-let page=0, agentQuery='';
+let page=0;
 const compactLayout=matchMedia('(max-width: 767px)');
 const phoneTabs=[['overview','Control Tower','LayoutDashboard'],['functions','Functions','Landmark'],['cases','Cases','ClipboardList'],['marketplace','Professional Agents','Blocks'],['more','More','Ellipsis']];
 const phoneTabMemory=new Map();
@@ -646,7 +646,10 @@ function readReportBookmark(query){
 }
 const filters={};
 function readRoute(){
- const raw=location.hash.slice(1)||'overview';const [p,q]=raw.split('?');[tab,sub='',extra='']=p.split('/');params=new URLSearchParams(q||'');
+ const requested=location.hash.slice(1)||'overview';
+ const agentPage=window.recordPreview?.catalogueAgentPage(requested);
+ if(agentPage)history.replaceState(history.state,'','#'+agentPage);
+ const [p,q]=(agentPage||requested).split('?');[tab,sub='',extra='']=p.split('/');params=new URLSearchParams(q||'');
  if(tab==='infra'&&['usage','budget'].includes(sub)){
   tab='operations';sub=sub==='budget'?'budget':'';extra='';
   history.replaceState(null,'','#'+[tab,sub].filter(Boolean).join('/')+(params.size?'?'+params:''));
@@ -734,6 +737,10 @@ function context(){
  return {route,tab,sub,params,agents:catalogueAgents(),branches,connectors,runs:runsInWindow(),cases:allCases(),state,esc,icon,badge,link,btn,table,spark,section,tabs};
 }
 function phoneParent(){
+ if(scenarioWorkspace()){
+  if(sub==='scenario')return [tab+'/scenarios',tab==='runs'?'Scenarios':'Scenario cases'];
+  return [tab,tab==='runs'?'Agent Runs':'Cases'];
+ }
  if(tab==='function')return ['functions','Functions'];
  const origin=recordOrigin();
  if(Object.hasOwn(entityRoute,tab)&&origin)return [origin,readableRoute(origin)];
@@ -808,6 +815,114 @@ function syncPhoneAssistant(){
  else{panel.removeAttribute('role');panel.removeAttribute('aria-modal');}
  for(const id of ['topbar','main-content','phone-tabbar'])get(id).inert=overlay;
 }
+function scenarioWorkspace(){
+ return (tab==='runs'||tab==='cases')&&(sub==='scenarios'||sub==='scenario');
+}
+function caseExecutionDefinition(id){
+ return window.agentScenarios?.definitions.find(definition=>definition.caseId===id);
+}
+function caseExecutionSession(id){
+ const session=caseExecutionDefinition(id)&&window.agentScenarios.get(id);
+ return session?.sourceCaseId===id?session:null;
+}
+function canStartCaseExecution(c){
+ return Boolean(c&&caseExecutionDefinition(c.id)&&c.status===(c.agent==='a48'?'Open':'Needs review')&&
+  !c.decision&&!c.amlDecision&&!c.settlementDecision);
+}
+function caseWithExecution(c){
+ const session=caseExecutionSession(c.id);
+ if(!session)return c;
+ return {...c,status:session.caseStatus,receipt:session.receipt?.value||null,
+  resolvedAt:session.status==='completed'?session.updatedAt:null,
+  verifiedOutcome:session.status==='completed'};
+}
+function scenarioView(){
+ const view=tab==='runs'?window.scenarioRunViews:window.scenarioCaseViews;
+ return sub==='scenario'?view.detail(extra):view.list();
+}
+function scenarioViewState(){
+ const scenarios=window.agentScenarios;
+ if(scenarioWorkspace())return JSON.stringify(sub==='scenario'?scenarios.get(extra):scenarios.list());
+ if(tab==='runs'||tab==='cases')return JSON.stringify(scenarios.list().filter(record=>record.sourceCaseId));
+ if(tab==='case'&&caseExecutionDefinition(sub))return JSON.stringify(caseExecutionSession(sub));
+ return '';
+}
+function refreshScenarioView(){
+ if(!scenarioViewState())return;
+ const drawer=get('record-preview-dialog');
+ const surface=drawer.open?drawer:get('main-content'), top=window.scrollY;
+ const form=surface.querySelector('[data-scenario-case]');
+ const reason=form?.elements.namedItem('reason');
+ const focused=document.activeElement;
+ const note=reason?.value, caret=reason===focused?[reason.selectionStart,reason.selectionEnd]:null;
+ const activeDisclosure=focused?.closest('details[data-scenario-preserve]')?.dataset.scenarioPreserve;
+ const disclosures=[...surface.querySelectorAll('details[open][data-scenario-preserve]')].map(el=>el.dataset.scenarioPreserve);
+ render();
+ const next=surface.querySelector('[data-scenario-case]')?.elements.namedItem('reason');
+ if(next&&note!==undefined){
+  next.value=note;
+  if(caret){next.focus({preventScroll:true});next.setSelectionRange(...caret);}
+ }
+ for(const el of surface.querySelectorAll('details[data-scenario-preserve]')){
+  if(disclosures.includes(el.dataset.scenarioPreserve))el.open=true;
+  if(activeDisclosure===el.dataset.scenarioPreserve)el.querySelector('summary').focus({preventScroll:true});
+ }
+ window.scrollTo(0,top);
+}
+let scenarioTimer;
+function scheduleScenarioTick(){
+ clearTimeout(scenarioTimer);
+ const due=window.agentScenarios?.nextTick();
+ if(!Number.isFinite(due))return;
+ scenarioTimer=setTimeout(async()=>{
+  const before=scenarioViewState();
+  const changed=await window.agentScenarios.tick();
+  if(changed&&before!==scenarioViewState())refreshScenarioView();
+  scheduleScenarioTick();
+ },Math.max(50,due-Date.now()));
+}
+async function startScenario(key){
+ const result=await window.agentScenarios.start(key);
+ if(!result.id){toast(result.message||'Could not start the scenario.');return;}
+ scheduleScenarioTick();
+ go('runs/scenario/'+result.id);
+}
+function openCaseExecution(id, section='execution'){
+ const from=params.get('returnTo')||params.get('fromQueue')||'cases/all?execution=available';
+ const url=scopedUrl('case/'+id+'/'+section,{returnTo:from});
+ if(location.hash==='#'+url){render();scrollLegacySection();}
+ else location.hash=url;
+}
+function startCaseExecution(id){
+ const definition=caseExecutionDefinition(id);
+ if(!definition||(!caseExecutionSession(id)&&!canStartCaseExecution(caseById(id)))){
+  toast('This case already has a recorded decision. Open its history to review the outcome.');return;
+ }
+ const session=window.agentScenarios.start(definition.key,{caseId:id});
+ if(!session.id){toast(session.message||'Could not start the agent.');return;}
+ scheduleScenarioTick();
+ openCaseExecution(id,session.status==='review'?'approvals':'execution');
+}
+async function recordScenarioAction(id,action,reason='',form){
+ const destination=route;
+ const session=window.agentScenarios.get(id);
+ const result=await window.agentScenarios.act(id,action,reason);
+ if(!result.ok){
+  const error=(form?.isConnected?form:get('main-content')).querySelector('[data-scenario-error]');
+  if(error&&destination===route)error.textContent=result.message;
+  else toast(result.message);
+  return;
+ }
+ scheduleScenarioTick();
+ if(destination===route){
+  if(action==='rerun'||action==='resume'||action==='approve'){
+   if(session?.sourceCaseId)openCaseExecution(session.sourceCaseId);
+   else go('runs/scenario/'+id);
+  }
+  else refreshScenarioView();
+ }
+ if(result.message)toast(result.message);
+}
 function render(){
  syncAmlReviewState();
  syncRegulatoryState();
@@ -823,11 +938,11 @@ function render(){
  const main=get('main-content');
  main.dataset.workspace=tab;
  const reportingPages=['functions','function','agent','cases','case','runs','run','integrations','infra'];
- const scoped=reportingPages.includes(tab)||(tab==='operations'&&sub!=='budget')||
+ const scoped=!scenarioWorkspace()&&reportingPages.includes(tab)||(tab==='operations'&&sub!=='budget')||
   (tab==='governance'&&['incidents','audit'].includes(sub));
  const found=Object.hasOwn(views,tab)&&recordRouteExists();
  const period=scoped?reportingControls():'';
- main.innerHTML=found?period+views[tab]():pageNotFound();
+ main.innerHTML=found?period+(scenarioWorkspace()?scenarioView():views[tab]()):pageNotFound();
  renderHeading(main,found);
  renderWorkspaceBanner(main,found);
  const controls=window.phase7Operations?.controlBanner();
@@ -1045,6 +1160,20 @@ function showTraceEvidence(caseId,evidenceId,runId){
    ...(item.superseded?[['Record state','Superseded']]:[]),
    ...item.fields.map(([key,value])=>[key,esc(value)])])+'</article>');
 }
+function showAmlAnalysisSource(attemptId,sourceId){
+ const execution=caseExecutionSession(amlCaseId);
+ const model=window.amlCaseAnalysis.model(execution,attemptId);
+ const source=model?.selectedAttemptId===attemptId&&model.sources.find(record=>record.id===sourceId);
+ if(!source){toast('This source is unavailable on the selected attempt.');return;}
+ const runUrl=execution?.runs.some(run=>run.id===attemptId)?window.agentScenarios.runPath(execution,attemptId):'run/'+attemptId+'/trace';
+ showDialog(source.title,'<article class="doc-sheet"><h3>'+esc(source.reference)+'</h3>'+kv([
+  ['System',esc(source.source)],['Case',esc(amlCaseId)],
+  ...(source.version?[['Record version',esc(source.version)]]:[]),
+  ...(Number.isFinite(source.at)?[['Captured',esc(at(source.at)+' · '+time(source.at)+' IST')]]:[]),
+  ['Investigation attempt',link(esc(attemptId),runUrl)],
+  ...source.fields.map(({label,value})=>[label,esc(value)])
+ ])+'</article>');
+}
 function showAmlReview(c){
  const run=amlCaseRuns().find(r=>r.id===c.reviewRunId);
  if(c.status!=='Needs review'||!run){toast('This case has no pending review packet.');return;}
@@ -1110,6 +1239,7 @@ function searchResults(q){
 }
 function addReplay(r,c,a){
  if(!c||!a)return;
+ if(caseExecutionSession(c.id)){openCaseExecution(c.id,'approvals');return;}
  const block=runControlReason(a.id,c.priority==='High');
  if(block){toast(block);return;}
  if(c?.id===amlCaseId){
@@ -1169,6 +1299,10 @@ function acceptJourneyRequest(){
  audit('Customer request queued',id,'Bank channel confirmation created a case and approval request.');
 }
 function dispatch(action,arg=''){
+ const linkedActionId=action==='aml-attach-evidence'||action==='aml-incoming-evidence'?amlCaseId:arg;
+ if((action.startsWith('settlement-')||['review-case','queue-case','aml-attach-evidence','aml-incoming-evidence'].includes(action))&&caseExecutionSession(linkedActionId)){
+  openCaseExecution(linkedActionId,'approvals');return;
+ }
  if(window.settlementReview?.dispatch(action,arg)||window.genericCaseReview?.dispatch(action,arg)||window.caseQueueActions?.dispatch?.(action,arg))return;
  const confirmed=action==='journey-confirm'&&state.customerJourney?.channel==='bank'&&state.customerJourney?.request&&window.agentTrustRegistry.isVerified(state,'bank');
  if(confirmed){const block=runControlReason(journeyAgents[state.customerJourney.scenario]);if(block){toast(block);return;}}
@@ -1184,6 +1318,22 @@ function dispatch(action,arg=''){
   return;
  }
  switch(action){
+  case 'aml-analysis-source':{
+   const [attemptId,sourceId]=arg.split('|');showAmlAnalysisSource(attemptId,sourceId);return;
+  }
+  case 'aml-analysis-ask':{
+   const drawer=get('record-preview-dialog');
+   const surface=drawer.open?drawer:get('main-content');
+   const chat=surface.querySelector('#case-analysis .aml-chat');
+   chat?.scrollIntoView({block:'start'});
+   chat?.querySelector('textarea:not(:disabled)')?.focus({preventScroll:true});return;
+  }
+  case 'case-run-agent':startCaseExecution(arg);return;
+  case 'scenario-start':startScenario(arg);return;
+  case 'scenario-act':{
+   const [id,decision]=arg.split('|');
+   recordScenarioAction(id,decision);return;
+  }
   case 'assistant-toggle':{
    state.assistantOpen=!state.assistantOpen;
    persist();render();
@@ -1219,7 +1369,7 @@ function dispatch(action,arg=''){
    btn('Reset demo data','presenter-reset-confirm','','danger')+btn('Back to Presenter menu','role')+'</div>');return;
   case 'presenter-reset-confirm':{
    try{
-    for(const key of [amlStateKey,regulatoryStateKey,stateKey])localStorage.removeItem(key);
+    for(const key of [amlStateKey,regulatoryStateKey,stateKey,window.agentScenarios.storageKey])localStorage.removeItem(key);
     sessionStorage.setItem('professional-agents-reset-notice','1');
    }catch{toast('Browser storage is unavailable.');return;}
    history.replaceState(null,'','#overview');location.reload();return;
@@ -1420,8 +1570,7 @@ document.addEventListener('input',e=>{
  const el=e.target;if(el.id==='global-search'){get('search-results').innerHTML=searchResults(el.value);return}
  const key=el.dataset.search;if(!key)return;
  const value=el.value,pos=el.selectionStart;
- if(key==='agentQuery')agentQuery=value;
- else if(['caseQuery','runQuery'].includes(key)){
+ if(['agentQuery','caseQuery','runQuery'].includes(key)){
   if(value)params.set('search',value);else params.delete('search');
   history.replaceState(history.state,'','#'+currentHash());
  }
@@ -1429,8 +1578,17 @@ document.addEventListener('input',e=>{
  page=0;render();const target=document.querySelector('[data-search="'+key+'"]');target?.focus();target?.setSelectionRange(pos,pos);
 });
 document.addEventListener('submit',e=>{
- if(window.settlementReview?.submit(e)||window.genericCaseReview?.submit(e)||window.caseQueueActions?.submit?.(e))return;
  const f=e.target;
+ const nativeCase=f.dataset.settlementReview||f.dataset.settlementReceipt||(f.matches('[data-aml-review]')?amlCaseId:'');
+ if(nativeCase&&caseExecutionSession(nativeCase)){
+  e.preventDefault();get('detail-dialog').close();openCaseExecution(nativeCase,'approvals');return;
+ }
+ if(window.settlementReview?.submit(e)||window.genericCaseReview?.submit(e)||window.caseQueueActions?.submit?.(e))return;
+ if(f.matches('form[data-scenario-case]')){
+  e.preventDefault();
+  recordScenarioAction(f.dataset.scenarioCase,e.submitter?.value,String(new FormData(f).get('reason')||'').trim(),f);
+  return;
+ }
  if(f.matches('[data-report-scope]')){
   e.preventDefault();
   const fields=new FormData(f),from=fields.get('from'),through=fields.get('through');
@@ -1505,6 +1663,9 @@ function renderRoute(){
 }
 window.addEventListener('hashchange',renderRoute);
 window.addEventListener('storage',event=>{
+ if(event.key===window.agentScenarios?.storageKey){
+  refreshScenarioView();scheduleScenarioTick();return;
+ }
  if([amlStateKey,regulatoryStateKey,stateKey].includes(event.key)&&event.newValue===null&&event.oldValue!==null){location.reload();return;}
  if([amlStateKey,regulatoryStateKey].includes(event.key)&&!get('detail-dialog').open)render();
 });
@@ -1524,6 +1685,7 @@ document.addEventListener('keydown',e=>{
 });
 window.startControlTower=()=>{
  renderRoute();
+ scheduleScenarioTick();
  try{
   if(sessionStorage.getItem('professional-agents-reset-notice')){
    sessionStorage.removeItem('professional-agents-reset-notice');toast('Demo data reset');

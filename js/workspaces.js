@@ -330,7 +330,6 @@
   };
   const blockedStates = new Set(['Blocked', 'Pending', 'Degraded', 'Failed']);
   const systemsFor = entry => entry.dependencies.map(connector).filter(Boolean);
-  const ref = (entry, page = '') => 'agent/' + entry.id + (page ? '/' + page : '');
   const catalogRef = id => 'marketplace' + (id === 'all' ? '' : '/' + id);
   const iconFor = id => iconsByFunction[id] || 'Blocks';
   const catalogueStatus=()=>normalizeDeployment(params.get('status')||filters.marketStatus||'');
@@ -423,7 +422,8 @@
     }
     return summary;
   }
-  function compactEntry(a, metrics) {
+  function compactEntry(a, metrics, catalogueRoute) {
+    const agentPage=scopedUrl('agent/'+a.id,{returnTo:catalogueRoute});
     const {systems,pending}=readiness(a), status=deployment(a.id);
     const needsFix=window.phase6Data.connectionFix(a,caseCohorts().open||[],connector,deployment);
     const needsAccess=!systems.length||pending>0;
@@ -445,18 +445,19 @@
       '<footer><span class="mr-readiness '+(needsFix||needsAccess?'mr-readiness-warn':'mr-readiness-good')+'">'+
         icon(needsFix||needsAccess?'CircleAlert':'CircleCheck')+esc(signal)+'</span><div class="p6-catalogue-actions">'+
         (status==='Not deployed'?btn('Deploy','agent-deploy',a.id,''):'')+
-        '<a class="mr-open-agent" aria-label="View agent: '+esc(a.name)+'" href="#'+ref(a)+'">View agent <span aria-hidden="true">→</span></a></div></footer></article>';
+        '<a class="mr-open-agent" data-open-full aria-label="View agent: '+esc(a.name)+'" href="#'+esc(agentPage)+'">View agent <span aria-hidden="true">→</span></a></div></footer></article>';
   }
   function categoryRows(scope, entries, metricsByAgent, totals) {
     const groups = scope === 'all' ? branches : branches.filter(b => b.id === scope);
+    const catalogueRoute=categoryHref(scope);
     return groups.map(b => {
       const planned = totals.get(b.id) || 0;
       const matching = entries.filter(a => a.branch === b.id);
-      if (!matching.length && (planned || (scope === 'all' && (agentQuery||catalogueStatus()||params.has('level')||params.has('autonomy'))))) return '';
+      if (!matching.length && (planned || (scope === 'all' && (params.has('search')||catalogueStatus()||params.has('level')||params.has('autonomy'))))) return '';
       const caption = scope === 'all' && planned ? link('View category →',categoryHref(b.id)) :
         link('Open function dashboard →','function/'+b.id);
       const coverage = b.id === 'development' ? 'Coverage gap: 20 candidate workflows, 0 agents mapped' : 'No agents mapped';
-      const cards = matching.length ? '<div class="mr-agent-grid">' + matching.map(a=>compactEntry(a,metricsByAgent.get(a.id))).join('') + '</div>' :
+      const cards = matching.length ? '<div class="mr-agent-grid">' + matching.map(a=>compactEntry(a,metricsByAgent.get(a.id),catalogueRoute)).join('') + '</div>' :
         '<div class="mr-empty mr-coverage"><p>' + esc(coverage) + '</p></div>';
       return '<section class="mr-agent-group"><header><div><h2>' + esc(b.short || b.name) + '</h2>' +
         (planned ? '<p>' + esc(matching.length === planned ? planned + ' agents' : matching.length + ' of ' + planned + ' agents') + '</p>' : '') +
@@ -496,7 +497,8 @@
   function list() {
     if (sub === 'distribution') return distribution();
     const scope = branches.some(b => b.id === sub) ? sub : 'all';
-    const q = agentQuery.toLowerCase().trim();
+    const search = params.get('search') || '';
+    const q = search.toLowerCase().trim();
     const status=catalogueStatus(), level=params.get('level')||'', autonomy=params.get('autonomy')||'';
     const target='marketplace'+(scope==='all'?'':'/'+scope);
     const totals = new Map();
@@ -513,7 +515,7 @@
     const groups = categoryRows(scope, entries, metricsByAgent, totals);
     return wrap(catalogHeader() + '<div class="mr-catalog-layout p7-catalog-layout">' + branchNav(scope, matchingTotals, matchingFilters.length) +
       '<div class="mr-catalog-list"><div class="mr-toolbar"><label class="mr-search">' + icon('Search') +
-      '<input type="search" data-search="agentQuery" aria-label="Search agents" placeholder="Search an agent, workflow or use case" value="' + esc(agentQuery) + '"></label>' +
+      '<input type="search" data-search="agentQuery" aria-label="Search agents" placeholder="Search an agent, workflow or use case" value="' + esc(search) + '"></label>' +
       '<div class="mr-toolbar-select"><select aria-label="Filter by deployment" data-query="status" data-route="'+esc(target)+'">'+
       opt([['','All deployment states'],'Live','Shadow','Approval','Paused','Not deployed'],status)+'</select></div>'+
       '<div class="mr-toolbar-select"><select aria-label="Filter by autonomy level" data-query="level" data-route="'+esc(target)+'">'+
@@ -528,8 +530,11 @@
     const b=branch(a.branch), meta=window.phase5Builder?.lookupAgent?.(a.id);
     const {systems,ready}=readiness(a);
     const actionName=current==='Live'?'Pause':current==='Paused'?'Resume':current==='Approval'?'Review deployment':'Deploy';
+    const supportedScenario=window.agentScenarios.definitions.find(item=>item.agentId===a.id);
+    const runAction=supportedScenario?actionLink(icon('ClipboardList')+' Open workflow case','case/'+supportedScenario.caseId,'primary'):'';
     const actions=meta?actionLink('Open builder',a.draftRoute||meta.draftRoute||'agent-builder/drafts','primary'):
-      (state.role!=='Leadership'||current==='Not deployed'?btn(actionName,'agent-deploy',a.id,'primary'):'')+btn('Test','agent-test',a.id);
+      runAction+(state.role!=='Leadership'||current==='Not deployed'?btn(actionName,'agent-deploy',a.id,runAction?'':'primary'):'')+
+      btn('Test','agent-test',a.id);
     return '<header class="mr-detail-hero"><div class="mr-detail-intro"><div class="mr-detail-identity">'+glyph(iconFor(a.branch))+
       deploymentChip(a.id)+(meta?badge('Built by your bank','violet'):'')+pauseCopy(a.id)+'</div><h1>'+esc(a.name)+'</h1><p>'+esc(a.summary)+
       '</p><div class="mr-actions">'+actions+detailBackLink(catalogRef(b?.id||'all'),'Professional Agents')+
@@ -603,7 +608,9 @@
     const versions=()=>window.phase7Operations?.versionView(a)||empty('There are no recorded versions.');
     const content={about:()=>about(a,sample),performance:()=>performance(a,rs),versions};
     if(!panel){
-      return {body:wrap(detailHeader(a,current,rs)+tabs(sections,active)+content[active]())};
+      const returnTo=safeOrigin(params.get('returnTo'));
+      const tabScopes=returnTo?Object.fromEntries(sections.map(([key])=>[key,{returnTo}])):{};
+      return {body:wrap(detailHeader(a,current,rs)+tabs(sections,active,tabScopes)+content[active]())};
     }
     const header='<div class="ops-record-ribbon">'+deploymentChip(id)+pauseCopy(id)+'</div><p class="p7-record-description">'+esc(a.summary)+'</p>';
     const sectionsNav='<nav class="p5-section-nav" aria-label="Agent sections">'+
@@ -736,6 +743,7 @@
   function selectCases(rows, view, period) {
     const query = (params.get('search') || '').trim().toLowerCase();
     const filtered = rows.filter(c => {
+      if(params.get('execution')==='available'&&!caseExecutionDefinition(c.id))return false;
       if (params.get('branch') && c.branch!==params.get('branch')) return false;
       if (params.get('agent') && c.agent!==params.get('agent')) return false;
       if (params.get('workflow') && c.workflowId!==params.get('workflow')) return false;
@@ -803,13 +811,13 @@
   let selectedQueue = '';
   const selectedCases = new Set();
   const isReviewer = () => state.role !== 'Leadership';
-  const canReturn = c => c.status==='Needs review' && !window.settlementReview.owns(c.id) && !window.phase5Builder?.ownsCase(c) && !window.phase6Autonomy.ownsCase(c) &&
+  const canReturn = c => c.status==='Needs review' && !caseExecutionSession(c.id) && !window.settlementReview.owns(c.id) && !window.phase5Builder?.ownsCase(c) && !window.phase6Autonomy.ownsCase(c) &&
     c.id!==amlCaseId && !regulatoryWorkflow(c.workflowId) &&
     typeof canReviewGenericCase==='function' && canReviewGenericCase(c);
   const isAssigned = c => c.status==='Needs review' && (typeof assignedReviewerCanDecide==='function'
     ? assignedReviewerCanDecide(c)
     : canReturn(c)||Boolean(window.settlementReview.eligible(c)));
-  const caseState = c => (window.settlementReview.owns(c.id)?window.settlementReview.status(c):
+  const caseState = c => (caseExecutionSession(c.id)?badge(c.status):window.settlementReview.owns(c.id)?window.settlementReview.status(c):
     window.genericCaseReview?.owns(c)?window.genericCaseReview.status(c):badge(c.status))+
     (window.phase7Operations?.manualLabel(c)?badge('Manual while paused','warn'):'');
   const caseReceipt = c => c.receipt||c.reviewReceipt||c.amlDecision?.receipt||c.regulatoryDecision?.receipt||
@@ -994,7 +1002,7 @@
        stacked(caseState(c),c.priority==='High'?pill('High priority','warn'):''),
        '<span class="'+(isLate(c)?'ops-late':'')+'">'+esc(deadlineLabel(c))+'</span>',
        ...(decision?[outcome]:[]),...(cohort==='hours'?[effort]:[]),
-       isAssigned(c)?btn('Review','review-case',c.id,'primary'):
+       isAssigned(c)&&!caseExecutionDefinition(c.id)?btn('Review','review-case',c.id,'primary'):
         actionLink(c.status==='Resolved'?'View outcome':'Open case',url)
       ];
     }));
@@ -1021,7 +1029,7 @@
       opened:cohorts.opened,'in-progress':cohorts.open||[],work:(cohorts.open||[]).filter(c=>c.status!=='Needs review'),
       concluded:cohorts.concluded,deadline:cohorts.deadlines,'on-time':cohorts.onTime,hours:cohorts.concluded
     };
-    const all=Object.hasOwn(selection,cohort)?selection[cohort]:scoped;
+    const all=(Object.hasOwn(selection,cohort)?selection[cohort]:scoped).map(caseWithExecution);
     const available=[['mine','Assigned to me'],['due','Due in 24 hours'],
       ['approvals','Awaiting approval'],['overdue','Past deadline'],['blocked','Blocked'],['all','All cases']];
     const counts=[...available.map(([id,name])=>[id,name,selectCases(all,id,period).length]),['insights','Insights',null]];
@@ -1041,11 +1049,14 @@
       link(cohort==='on-time'?'All with deadlines':'On-time cases only',scopePath('cases','all',{cohort:cohort==='on-time'?'deadline':'on-time'},true))+'</div>':
       cohort==='hours'?'<div class="ops-inline-context">'+icon('Activity')+'<span>'+number(count(cohorts.concluded,c=>staffTime(c)!==null))+
       ' of '+number(cohorts.concluded.length)+' verified dispositions have a validated baseline and recorded review and rework time.</span></div>':'';
+    const executionFilter=params.get('execution')==='available';
+    const executionAction=executionFilter?actionLink('Show all cases',scopePath('cases','all',{execution:''},true)):
+      actionLink('Cases with runnable agents','cases/all?execution=available','primary');
     return wrap('<div class="case-queue-review">'+header('Bank operations','Cases & Approvals',
-      'Track each bank request, inspect evidence and record the required decision.',actionLink('View agent executions','runs/all'),'ClipboardList')+
+      'Track each bank request, inspect evidence and record the required decision.',executionAction+actionLink('View agent executions','runs/all'),'ClipboardList')+
       '<section class="ops-panel" id="case-queue" aria-labelledby="case-queue-title">'+
       '<div class="ops-section-head"><div><h2 id="case-queue-title" tabindex="-1">'+esc(titles[current])+'</h2><p>'+
-      esc(details[current])+'</p></div></div>'+
+      esc(executionFilter?'Cases linked to the settlement, financial crime and certification workflows.':details[current])+'</p></div></div>'+
       queueTabs('cases',current,counts)+caseFilters(current,scoped)+scopedNotice(filtered)+focus+caseExplainer()+
       '<div class="ops-result-count"><span>'+number(filtered.length)+' matching cases</span><span class="case-keyboard-hint">'+
       '<kbd>/</kbd> Search <kbd>j</kbd> <kbd>k</kbd> Move <kbd>Enter</kbd> Open</span></div>'+
@@ -1095,7 +1106,7 @@
         n>=5?durationLabel(sorted[Math.ceil(n*.95)-1]):'Insufficient calls',
         link('View trace',scopedUrl(rPath(run.id),{stage:stage.id}))];
     });
-    return wrap(header('Agent operations','Agent Runs','Compare the measured stages of agent workflows.','', 'Activity')+
+    return wrap(header('Agent operations','Agent Runs','Compare the measured stages of agent workflows.',actionLink('Open cases for execution','cases/all?execution=available','primary'),'Activity')+
       runNav('performance')+section('Workflow performance',table(['Agent','Workflow version','Stage latency','Measured calls','Average','P95','Source trace'],rows),
       'Recorded stage duration · '+esc(reportingLabel(period))+' · Average from 2 calls, P95 from 5 calls.')+
       '<p class="reporting-note">Completed stages with recorded durations are eligible. Review wait times are on the case.</p>');
@@ -1123,12 +1134,13 @@
       {name:'All selected attempts',values:trend.values},{name:'Failed or blocked',values:disruption.values}
     ],trend.labels,159),'Attempts by start date.'):'';
     const title=current==='attention'?'Runs needing attention':'Run ledger';
+    const linked=window.scenarioRunViews?.linkedAttempts({view:current,query:params,status:activeRunStatus()})||'';
     return wrap(header('Agent operations','Agent Runs','Inspect attempts, review exceptions and replay with read-only access.',
-      actionLink('Open related cases','cases/all'),'Activity')+runNav(current)+counters(tiles)+
+      actionLink('Open cases for execution','cases/all?execution=available','primary')+actionLink('Open related cases','cases/all'),'Activity')+runNav(current)+counters(tiles)+
       '<section class="ops-panel" id="run-ledger">'+sectionHeader(title,
         current==='attention'?'Failed, paused, blocked and retried attempts.':'Technical activity for all attempts.',
         filterSort('runs',current,[['','Newest first'],['slowest','Slowest first'],['highest-cost','Highest estimated cost']]))+
-      filterStrip(current)+'<div class="ops-result-count">'+number(filtered.length)+' matching attempts</div>'+
+      filterStrip(current)+linked+'<div class="ops-result-count">'+number(filtered.length)+' matching recorded attempts</div>'+
       executionRows(visible,casesById)+pager(filtered.length,12)+'</section><div class="p5-ledger-chart">'+chart+'</div>'+
       (current==='all'?section('Worked examples','<div class="ops-featured-traces">'+[
         ['RUN-5100','Merchant settlement','Ledger difference and refund evidence.'],
@@ -1356,6 +1368,17 @@
     return '';
   }
 
+  function caseExecutionAction(c,session){
+    if(session){
+      const review=['review','waiting-evidence','ready-to-rerun','blocked'].includes(session.status);
+      return actionLink(review?'Open case actions':session.status==='completed'?'View completed execution':'Follow execution',
+        detailSectionUrl(cPath(c.id,review?'approvals':'execution'),['fromQueue','returnTo']),'primary');
+    }
+    if(!canStartCaseExecution(c))return '';
+    const label=({settlement:'Run settlement check',aml:'Run investigation',training:'Verify certification'})[caseExecutionDefinition(c.id).key];
+    return btn(icon('Activity')+' '+label,'case-run-agent',c.id,'primary');
+  }
+
   function runTimeline(runs){
     if(!runs.length)return empty('This case has no linked attempts.');
     return '<ol class="p5-run-timeline">'+runs.map((r,i)=>{
@@ -1369,12 +1392,17 @@
   }
 
   function caseRecord(id,{panel=false}={}){
-    const c=caseById(id);
-    if(!c)return null;
+    const original=caseById(id);
+    if(!original)return null;
+    const session=caseExecutionSession(id), c=caseWithExecution(original);
+    const workflowControls=session?window.scenarioCaseViews.inline(session,{panel}):null;
+    const start=caseExecutionAction(c,session);
     const a=agent(c.agent), co=c.connector?connector(c.connector):null;
     const runs=allRuns().filter(r=>r.caseId===c.id), next=c.decision==='Rejected'?
       ['Case rejected','The case has a recorded rejection. Review the reason and the case evidence.']:statusCopy[c.status]||statusCopy.Open;
     const built=window.phase5Builder?.ownsCase(c), autonomy=window.phase6Autonomy.ownsCase(c), isAml=c.id===amlCaseId, workflow=regulatoryWorkflow(c.workflowId);
+    const analysisUrl=isAml?detailSectionUrl(cPath(c.id,'analysis'),['run','fromQueue','returnTo']):'';
+    const analysis=isAml?window.amlAnalysisView.render(window.amlCaseAnalysis.model(session,params.get('run')),{panel}):'';
     const traced=runs.filter(r=>r.result&&r.stages?.length);
     const selected=traced.find(run=>run.id===params.get('run'))||traced[0];
     const scope=caseLocation();
@@ -1383,16 +1411,17 @@
       'Assigned to '+(c.assignedName?c.assignedName+' · ':'')+c.owner+'. '+deadlineLabel(c)+'.',
       detailBackLink(queueUrl,'Cases & Approvals'),'ClipboardList');
     const sectionNav='<nav class="p5-section-nav" aria-label="Case sections">'+[
-      ['case','Summary'],['approvals','Approvals'],['evidence','Evidence & records'],['execution','What the agents did'],['history','Activity']
-    ].map(([id,label])=>link(label,detailSectionUrl(cPath(c.id,id),['run','stage','fromQueue','returnTo']))).join('')+'</nav>';
+      ['case','Summary'],...(isAml?[['analysis','Investigation']]:[]),['approvals','Approvals'],['evidence','Evidence & records'],['execution','What the agents did'],['history','Activity']
+    ].map(([id,label])=>'<a class="text-link" '+(extra===id?'aria-current="location" ':'')+'href="#'+
+      esc(detailSectionUrl(cPath(c.id,id),id==='analysis'?['run','fromQueue','returnTo']:['run','stage','fromQueue','returnTo']))+'">'+esc(label)+'</a>').join('')+'</nav>';
     const ribbon='<div class="ops-record-ribbon">'+caseState(c)+badge(c.priority+' priority',c.priority==='High'?'warn':'gray')+
       (caseReportingTag(c.id)?badge(caseReportingTag(c.id),'gray'):'')+
-      '<span>'+icon('Files')+number(runs.length)+' linked '+(runs.length===1?'attempt':'attempts')+'</span>'+
+      '<span>'+icon('Files')+number(runs.length+(session?.runs.length||0))+' linked '+(runs.length+(session?.runs.length||0)===1?'attempt':'attempts')+'</span>'+
       (c.receipt?'<span>'+icon('CircleCheck')+esc(c.receipt)+'</span>':'')+'</div>';
     const summary='<div class="ops-split">'+section('Case brief','<div class="ops-brief"><p>'+esc(c.summary)+'</p>'+
       '<div class="ops-next"><div>'+glyph(c.status==='Blocked'?'CircleAlert':'ClipboardCheck',c.status==='Blocked'?'amber':'teal')+
-      '</div><div><h3>'+esc(next[0])+'</h3><p>'+esc(next[1])+'</p></div></div><div class="actions">'+caseNextAction(c,runs)+
-      actionLink('Open evidence',caseScopedUrl(cPath(c.id,'evidence')))+
+      '</div><div><h3>'+esc(next[0])+'</h3><p>'+esc(next[1])+'</p></div></div><div class="actions">'+(start||caseNextAction(c,runs))+
+      (analysisUrl?actionLink('Open investigation',analysisUrl):actionLink('Open evidence',caseScopedUrl(cPath(c.id,'evidence'))))+
       actionLink('View linked runs',caseScopedUrl(cPath(c.id,'execution')))+'</div></div>','Current bank record and next action')+
       section('Case details',kv([
         ['Bank function',link(esc(branch(c.branch)?.name||'Bank function'),'function/'+c.branch)],['Owner',esc(c.owner)],
@@ -1404,20 +1433,23 @@
     const operationReview=window.phase7Operations?.ownsCase(c);
     const controlled=operationReview||window.phase7Budgets.ownsCase(c);
     const controlView=()=>window.phase7Operations?.ownsCase(c)?window.phase7Operations.approvalView(c):window.phase7Budgets.approvalView(c);
-    const decision=controlled?controlView():autonomy?window.phase6Autonomy.approvalView(c):built?window.phase5Builder.approvalView(c):workflow&&selected?regulatoryApproval(c,traced):isAml&&runs.length?
+    const legacyDecision=()=>controlled?controlView():autonomy?window.phase6Autonomy.approvalView(c):built?window.phase5Builder.approvalView(c):workflow&&selected?regulatoryApproval(c,traced):isAml&&runs.length?
       amlCaseApproval(c,runs):a?caseApproval(c,a):section('Decision and receipt',empty('The workflow decision is unavailable.'));
-    const evidence=controlled?section('Evidence & records',kv([['Request',esc(c.summary)],['Owner',esc(c.owner)]])):autonomy?section('Evidence & records',kv([['Request',esc(c.summary)],['Agent scorecard',link('View sample review evidence','agent/'+c.agent+'/performance')]])):built?section('Evidence & records',kv([['Submission',esc(c.summary)],
+    const decision=workflowControls?.decision||(start?section('Agent execution','<div class="actions">'+start+'</div>','Refresh the case evidence and follow the agent through its checks.'):'')+legacyDecision();
+    const priorEvidence=controlled?section('Evidence & records',kv([['Request',esc(c.summary)],['Owner',esc(c.owner)]])):autonomy?section('Evidence & records',kv([['Request',esc(c.summary)],['Agent scorecard',link('View sample review evidence','agent/'+c.agent+'/performance')]])):built?section('Evidence & records',kv([['Submission',esc(c.summary)],
       ['Agent setup',a?.draftRoute?link('Open builder record',a.draftRoute):'Unavailable'],
       ['Approval outcome',esc(caseReceipt(c))]
     ]),'Review the test and release evidence with the proposed workflow.'):
       selected?amlCaseEvidence(c,traced):a&&co?caseEvidence(c,a,co):section('Evidence & records',empty('No source records are linked.'));
-    const execution=section('What the agents did',runTimeline(runs),'Each attempt has its own technical result.')+
+    const evidence=(workflowControls?.evidence||'')+priorEvidence;
+    const execution=(session?window.scenarioRunViews.inline(session):'')+
+      section(session?'Earlier attempts':'What the agents did',runTimeline(runs),'Each attempt has its own technical result.')+
       (selected?agentPipeline(selected,traced):'');
     const action=(label,kind,variant,caseId)=>(built||autonomy)
       ?btn(label,autonomy?'autonomy-review-open':'p5b-review-open',caseId+(kind==='return'?'|return':''),variant)
       :'<button class="btn '+variant+'" type="button" data-act="review-case" data-arg="'+
         esc(caseId)+'" data-p5-review="'+kind+'">'+label+'</button>';
-    const fixedActions=isAssigned(c)?(
+    const fixedActions=!session&&isAssigned(c)?(
       window.phase7Operations?.ownsCase(c)?btn('Approve','ops-review-open',c.id,'primary')+
         btn('Return','ops-review-open',c.id+'|return'):
       window.phase7Budgets.ownsCase(c)?btn('Review decision','review-case',c.id,'primary'):
@@ -1427,8 +1459,8 @@
     const decisionBar=fixedActions?'<div class="p5-case-decision" aria-label="Case decision"><div><b>'+esc(c.id)+'</b><small>'+
       esc(c.owner)+'</small></div>'+fixedActions+'</div>':'';
     const content=ribbon+sectionNav+'<div class="p5-detail-stack">'+detailBlock('case-summary',summary)+
-      detailBlock('case-approvals',decision)+detailBlock('case-evidence',evidence)+detailBlock('case-execution',execution)+
-      detailBlock('case-history',isAml||workflow?amlCaseActivity(c,runs):caseActivity(c,runs))+'</div>';
+      (analysis?detailBlock('case-analysis',analysis):'')+detailBlock('case-approvals',decision)+detailBlock('case-evidence',evidence)+detailBlock('case-execution',execution)+
+      detailBlock('case-history',(workflowControls?.activity||'')+(isAml||workflow?amlCaseActivity(c,runs):caseActivity(c,runs)))+'</div>';
     return {title:c.name,reference:c.id,subtitle:branchName(c.branch),
       body:wrap(panel?content:caseHeader+content+decisionBar),actions:fixedActions};
   }
@@ -1496,7 +1528,8 @@
 
   function runHeader(r,a,c,{panel=false}={}){
     const back=detailBackLink('runs/'+(needsRunAttention(r)?'attention':'all'),'Agent Runs');
-    const actions=(c?actionLink('Open case',r.stages?scopedUrl(cPath(c.id),caseLocation({run:r.id})):cPath(c.id)):'')+back;
+    const actions=(c?.id===amlCaseId&&r.result?actionLink('Open investigation',scopedUrl(cPath(c.id,'analysis'),caseLocation({run:r.id}))):'')+
+      (c?actionLink('Open case',r.stages?scopedUrl(cPath(c.id),caseLocation({run:r.id})):cPath(c.id)):'')+back;
     const ribbon='<div class="ops-record-ribbon">'+runState(r)+(r.stageLabel?badge(r.stageLabel,'gray'):'')+
       '<span>'+icon('Clock3')+esc(r.stages?tracedElapsed(r):amount(r.ms))+'</span>'+
       '<span>'+icon('Wallet')+esc(Number.isFinite(r.cost)?rupee(r.cost)+' estimated':'Cost unavailable')+'</span>'+

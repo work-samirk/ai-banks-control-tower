@@ -11,7 +11,7 @@
   const detailKeys = {recordSection:'section',recordRun:'run',recordStage:'stage'};
   const drawerKeys = ['open',...Object.keys(detailKeys)];
   const anchors = {
-    case:{case:'case-summary',approvals:'case-approvals',evidence:'case-evidence',execution:'case-execution',history:'case-history'},
+    case:{case:'case-summary',analysis:'case-analysis',approvals:'case-approvals',evidence:'case-evidence',execution:'case-execution',history:'case-history'},
     run:{trace:'run-trace',io:'run-io',cost:'run-cost'},
     agent:{about:'agent-about',dependencies:'agent-about',runs:'agent-performance',performance:'agent-performance',versions:'agent-versions'},
     connector:{profile:'connector-profile',activity:'connector-activity',agents:'connector-agents'}
@@ -75,6 +75,13 @@
     const detail=new URLSearchParams(record.detail);
     if(base)detail.set('returnTo',withoutDrawer(base));
     return source(path,detail);
+  }
+
+  function catalogueAgentPage(route) {
+    const [path,query]=split(route);
+    if(path.split('/')[0]!=='marketplace'||!query.has('open'))return '';
+    const record=parse(route);
+    return record?.kind==='agent'?legacyRoute(record,route):'';
   }
 
   function href(kind,id,section='') {
@@ -196,7 +203,7 @@
 
   function moveToSection(record) {
     if(!root.open)return;
-    const targetId=record.detail.has('stage')?'pipeline-step-detail':anchors[record.kind]?.[record.section];
+    const targetId=record.detail.has('stage')&&record.section!=='analysis'?'pipeline-step-detail':anchors[record.kind]?.[record.section];
     const target=targetId&&root.querySelector('[id="'+targetId+'"]');
     if(!target)return;
     const region=root.querySelector('.record-preview-content');
@@ -259,11 +266,12 @@
   }
 
   function sameWorkspaceChange(previous) {
+    if(catalogueAgentPage(location.hash))return false;
     return (params.has('open')||split(location.hash)[1].has('open'))&&withoutDrawer(previous)===withoutDrawer(location.hash);
   }
 
   function canReject(c) {
-    if(c?.status!=='Needs review'||!assignedReviewerCanDecide(c))return false;
+    if(c?.status!=='Needs review'||caseExecutionSession(c.id)||!assignedReviewerCanDecide(c))return false;
     if(window.settlementReview.owns(c.id))return window.settlementReview.eligible(c);
     return Boolean(window.genericCaseReview.owns(c)&&canReviewGenericCase(c));
   }
@@ -361,5 +369,5 @@
   document.addEventListener('submit',submitRejection,true);
   phone.addEventListener('change',sync);
 
-  window.recordPreview={sync,sameWorkspaceChange,follow,href,close,exists,fullPage,canReject,rewriteLinks};
+  window.recordPreview={sync,sameWorkspaceChange,follow,href,close,exists,fullPage,canReject,rewriteLinks,catalogueAgentPage};
 })();
