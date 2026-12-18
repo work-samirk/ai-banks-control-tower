@@ -1,27 +1,50 @@
 # Professional Agents for Federal Bank
 
-Phase 5 local review of the bank supervision prototype, based on `cc19bf7`. The application runs in the browser and stores review decisions, preferences and drafts on the current device.
+Phase 7 local review of the bank supervision prototype, built on the Phase 6 review and based on `73f6568`. The application runs in the browser and stores review decisions, preferences and drafts on the current device.
 
 ## Open locally
 
-Open `index.html` in a browser, or run `python3 -m http.server 8080` from this directory and open `http://localhost:8080/`. Generate a standalone review file with `python3 export-standalone.py ../professional-agents-phase-5-review.html`.
+Open `index.html` in a browser, or run `python3 -m http.server 8080` from this directory and open `http://localhost:8080/`. Generate a standalone review file with `python3 export-standalone.py ../professional-agents-phase-7-review.html`.
 
 ## Workspaces
 
 | Group | Workspace | Main route | Review |
 |---|---|---|---|
-| Monitor | Control Tower | `#overview` | Decisions, key metrics and five queues with a named owner. |
-| Monitor | Bank Functions | `#functions` | Ten function pages with open cases, top agents, system health and spend. |
-| Operate | Cases & Approvals | `#cases` | The approval queue, the bank decision and its evidence. |
+| Monitor | Control Tower | `#overview` | Business impact, decisions, both layers of bank work and the autonomy ladder. |
+| Monitor | Bank Functions | `#functions` | All functions scorecard, desktop function pane, mobile picker and full function detail. |
+| Operate | Cases & Approvals | `#cases` | Decision queue, bank evidence, and reviewer Insights. |
 | Operate | Agent Runs | `#runs` | Attempts needing attention, all runs and performance. |
-| Operate | Usage & Cost | `#operations` | Spend by function, agent and model. The same ledger supports the monthly budget. |
+| Operate | Usage & Cost | `#operations` | Value, spending, function and agent caps, exception alerts and monthly chargeback. |
 | Operate | Create Your Own Agents | `#agent-builder` | Design an agent, verify its output and request bank approval. |
-| Operate | Professional Agents | `#marketplace` | Browse 49 catalogue agents, bank-built agents and distribution options. |
+| Operate | Professional Agents | `#marketplace` | Browse 49 catalogue agents and bank-built agents by deployment and autonomy level. |
 | Control | Bank Integrations & MCP | `#integrations` | Systems and health, delivery failures, scoped tools, providers and both customer journeys. |
 | Control | Governance | `#governance` | Agent Trust Registry, policies, evaluations, reporting, customer consent, Fraud & risk and Audit. |
-| Control | Model Infrastructure | `#infra` | Model operations, route errors and timeouts, and the model registry. |
+| Control | Model Infrastructure | `#infra` | Model operations, registry, routing and limits, and guardrails. |
 
-The Assistant is available across workspaces. On phones, More opens the remaining six workspaces and Settings. The Presenter menu switches roles and resets local review data.
+The Assistant starts closed on page load and on navigation. It is available across workspaces. On phones, More opens the remaining six workspaces and Settings. The Presenter menu switches roles and resets local review data.
+
+## Value and review evidence
+
+- `#operations/value` shows estimated hours saved, cost avoided, total cost, return and turnaround by workflow. It uses metered outcomes and editable assumptions. **Sample** marks derived figures. Rahul Varghese, the Bank admin presenter, can edit assumptions and each save appears in Audit.
+- Platform and support costs are prorated on a 30-day basis. Narrower views allocate the fixed cost using the selected share of priced metering. The monthly Budget view remains based on the organisation-wide metering ledger.
+- The starting sample uses 3,86,142 requests, 3,75,903 completions and 3,06,782 metered outcomes. These produce 29,571 hours saved, ₹1,33,07,031 cost avoided and a 5.01x gross return.
+- The bank case register has 560 cases and 591 attempts in the default period. Representative case links in each scorecard open cases associated with disagreement reasons. The scorecard and promotion rules use a separate sample review ledger.
+- `#cases/insights` uses bank case rows for approval timing, reviewer workload and open-case ageing. Its disagreement ranking uses the labelled sample review ledger. Counts link to the corresponding filtered queues.
+
+## Agent deployment and autonomy
+
+The deployment statuses are **Draft**, **Approval**, **Shadow**, **Live** and **Paused**. Catalogue entries awaiting deployment display **Not deployed**. A paused agent shows the actor and the reason when a record is available.
+
+A Live or Shadow agent’s **Performance** tab shows reviewer agreement, overrides, straight-through handling where applicable, escalations, handling time and cost per case. The **About** tab shows the levels **Assist**, **Recommend**, **Act with approval** and **Act within limits**. A Live agent’s catalogue card and Governance Trust Registry display its current level.
+
+### Settlement step-up walkthrough
+
+1. As Meera Nair, open **Review autonomy decisions** on Control Tower. Open **Payment reconciliation and merchant settlement**.
+2. Switch to **Arjun Menon** and use **Request step up**. Keep or edit the proposed limit up to ₹50,000 and record the reason.
+3. Open the new **Autonomy change** case in Cases & Approvals and approve it as Arjun. Switch to **Anjali Thomas** for the independent Compliance Assurance approval.
+4. Verify **Act within limits**, the limit, and both approvers on the agent page. The Trust Registry shares the level, Audit shows the decisions, and Evaluations lists the scheduled weekly sample check.
+
+The autonomy actions change the local demonstration record. The sample review history does not change the bank case totals.
 
 ## Builder walkthrough
 
@@ -39,7 +62,26 @@ The approval checks require at least four of five regular tests and all three ri
 - `#case/FBC-1042/approvals` opens the settlement decision. Arjun Menon can record the approval and bank receipt. Undo is available before the receipt is recorded.
 - `#run/RUN-5100/trace`, `#run/RUN-5106/trace` and `#run/RUN-7402/trace` open the worked settlement, onboarding and AML traces.
 - `#governance/incidents` lists fraud alerts, stopped policy breaches, agent risk and incidents. Agent risk scores are shared with the Trust Registry.
-- Table links open record previews. **Open full page** carries the origin through to the detail page. Earlier detail links scroll to the corresponding section.
+- Record links open a full drawer on the relevant list, for example `#cases/all?open=case:FBC-1042`. Reload preserves the record. Escape and browser Back close the drawer or return to the prior record. **Expand** opens the existing full-width route.
+- Case and usage totals start at the 19 November to 18 December 2026 bank snapshot. New local decisions and cases join the current queues. Versions, seeded incidents and notice history use separate records.
+
+## Phase 7 review guide
+
+| Area | Where to review | What to exercise |
+|---|---|---|
+| Record drawers | Cases, Runs, catalogue, Systems, Fraud & risk and Audit | Follow a linked case or attempt inside the drawer, use Back, reload the URL, and expand to the full-width record. Desktop drawers leave the queue usable. Phone drawers fill the screen. |
+| Catalogue | `#marketplace` | Use Banking functions, search, deployment status and autonomy filters together. On phones the functions appear in a dropdown. |
+| Integrations | `#integrations/systems`, `#integrations/deliveries`, `#integrations/mcp`, `#integrations/channels` | Filter the health board, inspect a system’s dependencies and calls, progress a delivery recovery, and test MCP grants. Customer Journey Lab is available on both channels. |
+| Version control | `#agent/a05/versions` | Compare two releases. Request rollback for Complaints and grievances. Assign the decision to Kavya Iyer, the sample function manager for this workflow. The live version changes on approval. Existing open cases retain their assigned version. |
+| Emergency controls | `#overview` and `#governance/incidents` | As Divya Pillai, pause agents using Core banking and deposit servicing. Inspect the banner, cases marked Manual while paused and linked incident. Release after recording the recovery checklist. Anjali Thomas reviews the control independently in Cases & Approvals. |
+| Notifications | Bell in the top bar and `#notifications/daily` | Open an item as Meera Nair and preview the daily summary. Switch presenters to see a different inbox. Email and Bank chat are local previews. |
+| Governance | Trust Registry, Evaluations, Regulatory reporting and Customer consent | Review the model risk inventory, defensive evaluation results, sample FREE-AI mapping and processing register. Sample classifications and mappings are for review. |
+| Infrastructure | `#infra`, `#infra/models`, `#infra/routing`, `#infra/guardrails` | Inspect per-model trends, routes and limits, then run the failover drill and find the result in Audit. Inspect masking counts and the evaluation evidence. |
+| Cost controls | `#operations/budget` and `#operations/spend` | As Rahul Varghese, lower a function cap below its current spend. Inspect the alert and notification. To test enforcement, select the hold policy and approve the new case as the named manager. Review the settlement retry spike and export the chargeback CSV. |
+
+Emergency pauses, autonomy caps, the customer MCP switch and budget holds are evaluated independently. Releasing one leaves other controls in effect. Case decision options follow the workflow: specialist approval flows retain their own reviewer actions.
+
+The chargeback statement covers the 30-day bank snapshot. It allocates shared metering and platform and support costs by metered outcome share. The December budget uses calendar-month spend and a month-end forecast. The settlement retry charge trace reallocates existing tools and compute costs within the same month while preserving model, workflow and bank totals.
 
 ## Source
 

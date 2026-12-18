@@ -269,13 +269,13 @@
 
   function renderPage(c) {
     const details = c.decision ? kv([
-      ['Recorded decision', badge(c.decision, c.decision === 'Returned' ? 'warn' : 'good')],
+      ['Recorded decision', badge(c.decision,c.decision==='Rejected'?'bad':c.decision==='Returned'?'warn':'good')],
       ['Recorded by', esc(c.reviewer||'Bank reviewer')],
       ...(c.decisionReason ? [['Decision reason', esc(c.decisionReason)]] : []),
       ...(c.receipt ? [['Bank receipt', esc(c.receipt)]] : [])
     ]) : empty('A bank decision has not been recorded.');
     const note = awaitingReceipt(c) ? 'The approval is recorded. Settlement Operations can attach the receipt after the bank posts the adjustment.' :
-      c.status === 'Resolved' ? 'The bank receipt is linked to the approved outcome.' : 'The decision and its reason appear here after review.';
+      c.decision==='Rejected'?'The decision closed this case.':c.status==='Resolved'?'The bank receipt is linked to the approved outcome.': 'The decision and its reason appear here after review.';
     return '<div class="ops-split pa-approval-page">'+section('Decision packet',renderPacket(c)+
       '<div class="actions page-section">'+nextAction(c)+'</div>')+
       section('Decision and receipt',details,note,link('View activity',caseScopedUrl('case/'+c.id+'/history')))+'</div>';

@@ -293,13 +293,20 @@ const resolvePresenter=id=>Object.hasOwn(presenterPeople,id)?{...presenterPeople
 function presenterPerson(role){return role?resolvePresenter(role)||resolvePresenter('Leadership'):
  resolvePresenter(state.presenterId)||resolvePresenter(state.role)||resolvePresenter('Leadership');}
 const reviewerForCase=c=>[...Object.keys(presenterPeople),...Object.keys(specialistPresenters)].map(resolvePresenter).find(p=>p.role!=='Leadership'&&p.team===c?.owner);
-const assignedReviewerCanDecide=c=>window.phase5Builder?.ownsCase(c)?window.phase5Builder.canDecide(c):state.role!=='Leadership'&&Boolean(c?.owner)&&presenterPerson().team===c.owner;
+function assignedReviewerCanDecide(c){
+ if(window.phase7Operations?.ownsCase(c))return window.phase7Operations.canDecide(c);
+ if(window.phase7Budgets?.ownsCase(c))return window.phase7Budgets.canDecide(c);
+ if(window.phase6Autonomy?.ownsCase(c))return window.phase6Autonomy.canDecide(c);
+ if(window.phase5Builder?.ownsCase(c))return window.phase5Builder.canDecide(c);
+ return state.role!=='Leadership'&&Boolean(c?.owner)&&presenterPerson().team===c.owner;
+}
 const stateKey='federal-control-tower-v2-demo-r2';
 const amlStateKey='federal-control-tower-aml-v1';
 const defaults = {range:30,role:'Leadership',presenterId:'',assistantOpen:false,overrides:{},deploy:{},audit:[],grants:[],trusted:true,runUpdates:{},extraRuns:[],createdCases:[],savedScopes:{},functionsExpanded:false};
 let state={...defaults};
-try {state={...defaults,...JSON.parse(localStorage.getItem(stateKey)||'{}')}} catch {}
+try {state={...defaults,...JSON.parse(localStorage.getItem(stateKey)||'{}'),assistantOpen:false}} catch {}
 function persist(){
+ window.phase7Budgets?.reconcileMeter();
  const regulatoryStored=Boolean(readRegulatoryState());
  const overrides={...state.overrides};
  delete overrides[amlCaseId];
@@ -331,7 +338,28 @@ function branch(id){return branches.find(b=>b.id===id)}
 function connector(id){return connectors.find(c=>c.id===id)}
 const fixtureAgents=new Set(scenarios.map(x=>x[1]));
 const acknowledgementCases=new Set(['FBC-1050','FBC-1054','FBC-1063']);
-function deployment(id){return window.phase5Builder?.lookupAgent(id)?.lifecycle||state.deploy[id]||(fixtureAgents.has(id)?'Active':'Proposed');}
+const deploymentStates=Object.freeze({Active:'Live',Configured:'Approval',Proposed:'Not deployed',Available:'Not deployed',Stopped:'Paused'});
+const normalizeDeployment=value=>deploymentStates[value]||value;
+function baseDeployment(id){
+ const stateValue=window.phase5Builder?.lookupAgent(id)?.lifecycle||state.deploy[id];
+ return stateValue?normalizeDeployment(stateValue):fixtureAgents.has(id)?'Live':'Not deployed';
+}
+function deployment(id){
+ const base=baseDeployment(id);
+ return ['Live','Shadow'].includes(base)&&window.phase7Operations?.holdsAgent(id)?'Paused':base;
+}
+function deploymentChip(id){
+ const current=deployment(id);
+ return current==='Not deployed'?'<span class="p6-not-deployed">Not deployed</span>':badge(current,
+  ({Live:'good',Shadow:'violet',Approval:'warn',Paused:'warn',Draft:'gray'})[current]||'gray');
+}
+function agentPauseRecord(id){
+ return window.phase7Operations?.pauseRecord?.(id)||window.phase5Builder?.lookupAgent(id)?.pauseRecord||state.pausedAgents?.[id]||null;
+}
+function pauseCopy(id){
+ const pause=agentPauseRecord(id);
+ return pause?'<small class="p6-pause-note">'+esc((pause.by||'Bank staff')+' · '+(pause.reason||'Paused by the bank'))+'</small>':'';
+}
 const caseBase=scenarios.map(([id,agentId,name,owner,status,summary,conn,category],i)=>({
  id,agent:agentId,name,owner,status,summary,connector:conn,category,branch:agent(agentId).branch,at:today-(1+i%5)*day-(i+1)*1200000,
  ...(status==='Resolved'?{resolvedAt:today-(i%5)*day-(i+1)*1200000-1800000,verifiedOutcome:true}:{}),
@@ -380,9 +408,14 @@ runBase.push(
  buildRegulatoryRun(complianceCase,{id:'RUN-7413',at:complianceCase.at+3600000,attempt:2,replayOfRunId:'RUN-7412',
   timings:[510,2180,960,310]})
 );
+window.phase6Data.updateConnectors(connectors);
+window.phase6Data.rebalanceCases(caseBase,agents,connectors);
+window.phase6Data.rebalanceRuns(runBase,caseBase);
 function allCases(){
- const unique=new Map([...caseBase,...state.createdCases,...(window.phase5Builder?.approvalCases()||[])].map(c=>[c.id,{...c,...state.overrides[c.id]}]));
- return [...unique.values()].sort((a,b)=>b.at-a.at);
+ const unique=new Map([...caseBase,...state.createdCases,...(window.phase5Builder?.approvalCases()||[]),...(window.phase6Autonomy?.reviewCases()||[]),
+  ...(window.phase7Operations?.approvalCases()||[]),...(window.phase7Budgets?.approvalCases()||[])].map(c=>[c.id,{...c,...state.overrides[c.id]}]));
+ const rows=[...unique.values()].sort((a,b)=>b.at-a.at);
+ return window.phase7Operations?.pinVersions(rows)||rows;
 }
 function allRuns(){
  return [...runBase,...state.extraRuns,...(window.phase5Builder?.runs()||[])].map(run=>{
@@ -396,13 +429,13 @@ const technicalRunStatus=run=>run.technicalStatus||run.status;
 const isTechnicalException=run=>technicalRunStatus(run)==='Failed'||
  technicalRunStatus(run)==='Blocked'&&!run.bankHold;
 
-const initialReportingCutoff=today;
+const initialReportingCutoff=Date.parse('2026-12-18T23:59:59.999+05:30');
 const reportPresets=[['7','Last 7 days'],['30','Last 30 days'],['mtd','Month to date'],['custom','Custom dates']];
 function validReportDate(value){
  return /^\d{4}-\d{2}-\d{2}$/.test(value||'')&&Number.isFinite(reportDayStart(value))&&reportDate(reportDayStart(value))===value;
 }
 function validReportDates(from,through){return validReportDate(from)&&validReportDate(through)&&from<=through;}
-function reportingClock(){return Math.max(initialReportingCutoff,Date.now());}
+function reportingClock(){return initialReportingCutoff;}
 function reportingSelection(){
  const saved=state.reporting||{period:String(state.range)=== '7'?'7':'30'};
  if(saved.period==='custom'&&validReportDates(saved.from,saved.through))return saved;
@@ -424,9 +457,11 @@ function reportingWindow(query){
   lower=Math.max(start,month);
   upper=Math.min(end,reportDayStart(reportDate(month+32*day).slice(0,7)+'-01'));
  }
- return {start:lower,end:upper,clock,current:lower<=clock&&upper>clock,from:reportDate(start),through:reportDate(end-day),period};
+ return {start:lower,end:upper,clock,current:lower<=clock&&upper>clock,
+  includeReviewActivity:period!=='custom'&&!bucket&&upper>clock,from:reportDate(start),through:reportDate(end-day),period};
 }
-const inReportingWindow=(time,window)=>Number.isFinite(time)&&time>=window.start&&time<window.end;
+const inReportingWindow=(time,window)=>Number.isFinite(time)&&time>=window.start&&
+ (time<window.end||window.includeReviewActivity&&time>initialReportingCutoff);
 function reportingLabel(window=reportingWindow()){
  if(window.start>=window.end)return 'Outside the selected dates';
  return (window.end-window.start===day
@@ -449,7 +484,8 @@ function caseCohorts(window=reportingWindow(),scope={},source=allCases()){
  const opened=records.filter(c=>inReportingWindow(c.at,window));
  const concluded=records.filter(c=>inReportingWindow(verifiedResolution(c),window));
  const deadlines=concluded.filter(knownDeadline);
- const open=window.current?records.filter(c=>c.status!=='Resolved'&&c.at<=endSnapshot(window)):null;
+ const open=window.current?records.filter(c=>c.status!=='Resolved'&&
+  (c.at<=endSnapshot(window)||window.includeReviewActivity&&c.at>initialReportingCutoff)):null;
  return {opened,concluded,deadlines,onTime:deadlines.filter(c=>verifiedResolution(c)<=c.deadline),open,
   overdue:open?.filter(c=>caseOverdue(c,endSnapshot(window)))??null};
 }
@@ -482,8 +518,11 @@ function staffTime(c){
  return baseline.minutes-effort.reviewMinutes-effort.reworkMinutes;
 }
 const esc=v=>String(v??'').replace(/[&<>"']/g,x=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[x]));
-const icon=n=>'<svg class="icon" aria-hidden="true" viewBox="0 0 24 24">'+(ASSETS.icons[n]||ASSETS.icons.Activity)+'</svg>';
+const notificationBell='<path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21a2 2 0 0 0 4 0"/>';
+const icon=n=>'<svg class="icon" aria-hidden="true" viewBox="0 0 24 24">'+
+ (n==='Bell'?notificationBell:ASSETS.icons[n]||ASSETS.icons.Activity)+'</svg>';
 const rupee=n=>'₹'+Number(n).toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2});
+const meteredSpendValue=paise=>paise===null?'<span title="No metered charges were recorded for this selection.">Unavailable</span>':rupee(paise/100);
 const number=n=>Number(n).toLocaleString('en-IN');
 const at=t=>new Date(t).toLocaleDateString('en-IN',{day:'numeric',month:'short',timeZone:reportingZone});
 const time=t=>new Date(t).toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit',hour12:false,timeZone:reportingZone});
@@ -579,7 +618,7 @@ function reportingControls(){
   '<label><span>From</span><input type="date" name="from" value="'+esc(window.from)+'"></label>'+
   '<label><span>Through</span><input type="date" name="through" value="'+esc(window.through)+'"></label>'+
   '<button type="submit" class="btn">Apply dates</button></div>'+
-  '<span class="reporting-window">'+esc(reportingLabel(window))+'</span><span class="reporting-refresh">Refreshed '+esc(new Date(reportingClock()).toLocaleString('en-IN',{timeZone:reportingZone,day:'numeric',month:'short',hour:'2-digit',minute:'2-digit',hour12:false}))+' IST</span><span class="reporting-error" role="alert"></span></form>';
+  '<span class="reporting-window">'+esc(reportingLabel(window))+'</span><span class="reporting-refresh">Bank snapshot '+esc(reportingDayFormat.format(reportingClock()))+' IST</span><span class="reporting-error" role="alert"></span></form>';
 }
 function saveReportSelection(selection){
  state.reporting=selection;
@@ -591,7 +630,7 @@ function saveReportSelection(selection){
   for(const key of dateKeys)saved.delete(key);
   params.set('fromQueue',saved.size?path+'?'+saved:path);
  }
- history.replaceState(null,'','#'+currentHash());
+ history.replaceState(history.state,'','#'+currentHash());
  persist();page=0;
  const scroll=scrollY;
  render();
@@ -629,6 +668,7 @@ function caseReviewRoute(id){
 }
 function go(next){
  const value=next.startsWith('#')?next.slice(1):next;
+ if(window.recordPreview?.follow(value))return;
  if(location.hash==='#'+value){readRoute();render();scrollLegacySection();}
  else location.hash=value;
 }
@@ -659,14 +699,14 @@ function runRows(rows){
 function pager(total,limit){
  const pages=Math.max(1,Math.ceil(total/limit));return pages===1?'':'<div class="actions pagination">'+(page>0?btn('Previous','page',-1):'')+'<output>Page '+(page+1)+' of '+pages+'</output>'+(page+1<pages?btn('Next','page',1):'')+'</div>';
 }
-function connectorDetail(){
- const c=connector(sub);if(!c)return window.platformViews.integrations(context());
+function connectorRecord(id){
+ const updated=window.phase7Surfaces?.record('connector',id,{panel:true});
+ if(updated)return updated;
+ const c=connector(id);if(!c)return null;
  const related=catalogueAgents().filter(a=>a.dependencies.includes(c.id));
  const scope=reportingWindow(), rs=runsInWindow(scope).filter(r=>r.connector===c.id);
- const systems=related.map(a=>[link(esc(a.name),'agent/'+a.id),esc(branch(a.branch).short),badge(deployment(a.id)),
+ const systems=related.map(a=>[link(esc(a.name),'agent/'+a.id),esc(branch(a.branch).short),deploymentChip(a.id),
   link('Read and action limits','agent/'+a.id+'/dependencies')]);
- const headline=head(esc(c.name),esc(c.summary),detailBackLink('integrations/systems','Bank Integrations & MCP')+
-  btn('Run check','integration-test',c.id,'primary'));
  const profile='<div id="connector-profile" class="phase5-anchored grid grid-2">'+
   section('Connection profile',kv([['Health',badge(c.health)],['Bank owner',esc(c.owner)],['Provider',esc(c.provider)],
    ['Last reported event',esc(c.ago)],['Typical elapsed time',c.latency?number(c.latency)+' ms':'Awaiting setup']]))+
@@ -681,13 +721,20 @@ function connectorDetail(){
  const selection='<div id="connector-agents" class="phase5-anchored">'+section('Agent dependencies',
   (systems.length?table(['Agent','Function','Deployment','Access'],systems):empty('This connection has no mapped agents.'))+
    window.platformViews.builderToolNotes(ctx,c.id),number(related.length)+' catalogue agents require this system.')+'</div>';
- return headline+'<div class="phase5-record-stack">'+profile+history+selection+'</div>';
+ return {title:c.name,reference:c.id,subtitle:c.summary,body:'<div class="phase5-record-stack">'+profile+history+selection+'</div>',
+  actions:btn('Run check','integration-test',c.id,'primary')};
+}
+function connectorDetail(){
+ const record=connectorRecord(sub);
+ if(!record)return window.platformViews.integrations(context());
+ return head(esc(record.title),esc(record.subtitle||''),detailBackLink('integrations/systems','Bank Integrations & MCP')+(record.actions||''))+record.body;
 }
 
 function context(){
  return {route,tab,sub,params,agents:catalogueAgents(),branches,connectors,runs:runsInWindow(),cases:allCases(),state,esc,icon,badge,link,btn,table,spark,section,tabs};
 }
 function phoneParent(){
+ if(tab==='function')return ['functions','Functions'];
  const origin=recordOrigin();
  if(Object.hasOwn(entityRoute,tab)&&origin)return [origin,readableRoute(origin)];
  const queue=caseLocation().fromQueue;
@@ -696,7 +743,7 @@ function phoneParent(){
   const run=allRuns().find(r=>r.id===sub);
   if(run)return [caseScopedUrl('case/'+run.caseId+'/case',run.stages?{run:run.id}:{}),'Case'];
  }
- const parents={function:['functions','Functions'],case:['cases','Cases'],run:['runs','Runs'],agent:['marketplace','Professional Agents'],connector:['integrations/systems','Systems']};
+ const parents={case:['cases','Cases'],run:['runs','Runs'],agent:['marketplace','Professional Agents'],connector:['integrations/systems','Systems'],risk:['governance/incidents','Fraud & risk'],incident:['governance/incidents','Fraud & risk'],audit:['governance/audit','Audit']};
  if(parents[tab])return parents[tab];
  if(tab==='integrations'&&sub==='lab')return ['integrations/channels','Channels'];
  if(tab==='integrations'&&sub)return ['integrations','Integrations'];
@@ -704,19 +751,19 @@ function phoneParent(){
  return null;
 }
 const bankWordmark='<img src="'+ASSETS.logo+'" width="934" height="155" alt="Federal Bank">';
-function phoneHeader(){
+function phoneHeader(bell){
  const parent=phoneParent();
  const identity='<a class="phone-identity" href="#overview" aria-label="Federal Bank overview">'+bankWordmark+'</a>';
  const leading=parent?'<a class="phone-back" href="#'+esc(parent[0])+'" aria-label="Back to '+esc(parent[1])+'">'+icon('ChevronLeft')+'<span>'+esc(parent[1])+'</span></a>':identity;
  const middle=parent?identity:'<span class="phone-title">Professional Agents</span>';
- return '<div class="phone-header">'+leading+middle+'<div class="phone-tools">'+btn(icon('Search')+'<span class="staff-sr">Search</span>','search','','icon-only')+btn(icon('MessageCircle')+'<span class="staff-sr">Assistant</span>','assistant-toggle','','phone-assistant icon-only')+'</div></div>';
+ return '<div class="phone-header">'+leading+middle+'<div class="phone-tools">'+btn(icon('Search')+'<span class="staff-sr">Search</span>','search','','icon-only')+(bell||'')+btn(icon('MessageCircle')+'<span class="staff-sr">Assistant</span>','assistant-toggle','','phone-assistant icon-only')+'</div></div>';
 }
 function shell(){
- const active=homeWorkspace(tab);
+ const active=homeWorkspace(tab), bell=window.phase7Operations?.notificationsButton()||'';
  get('sidebar').innerHTML='<a class="brand" href="#overview"><span class="logo-wrap">'+bankWordmark+'</span><span class="product-name">Professional Agents</span></a><nav aria-label="Control Tower workspaces">'+
   sidebarLinks(active)+
   '</nav><button type="button" class="aside-bottom presenter-trigger" data-act="role" aria-haspopup="dialog" aria-label="Presenter menu"><span class="avatar">'+esc(presenterPerson().initials)+'</span><span><strong>'+esc(presenterPerson().name)+'</strong><small>Presenter menu</small></span>'+icon('ChevronDown')+'</button>';
- get('topbar').innerHTML=breadcrumbMarkup()+'<div class="top-controls">'+btn(icon('Search')+'<span class="role-label">Search</span>','search','','top-search')+'</div>'+phoneHeader();
+ get('topbar').innerHTML=breadcrumbMarkup()+'<div class="top-controls">'+btn(icon('Search')+'<span class="role-label">Search</span>','search','','top-search')+bell+'</div>'+phoneHeader(bell);
  const selected=phoneSection();
  get('phone-tabbar').innerHTML=phoneTabs.map(([id,label,ico])=>{
   const target=selected===id?id:phoneTabMemory.get(id)?.hash||id;
@@ -769,22 +816,28 @@ function render(){
  document.body.classList.toggle('assistant-open',state.assistantOpen);
  const lead=window.leadershipRework,market=window.marketRework,ops=window.opsRework,platform=window.platformViews;
  const views={overview:lead.overview,functions:lead.functions,function:lead.functionDetail,cases:ops.cases,case:ops.caseDetail,runs:ops.runs,run:ops.runDetail,marketplace:market.list,agent:market.detail,connector:connectorDetail,
+  risk:()=>window.recordPreview.fullPage('risk',sub),audit:()=>window.recordPreview.fullPage('audit',sub),incident:()=>window.recordPreview.fullPage('incident',sub),
   integrations:()=>sub==='lab'?head('Customer Journey Lab','Review bank and third-party assistant access to customer records.',actionLink('Bank MCP tools','integrations/mcp'))+platform.integrationNavigation(context())+window.customerLab(context()):platform.integrations(context()),
   governance:()=>platform.governance(context()),infra:()=>platform.infra(context()),operations:()=>window.aiOpsViews.render(context()),
-  'agent-builder':()=>window.phase5Builder.render(),more:moreWorkspaces};
+  'agent-builder':()=>window.phase5Builder.render(),notifications:()=>window.phase7Operations.dailySummary(),more:moreWorkspaces};
  const main=get('main-content');
  main.dataset.workspace=tab;
- const reports=['functions','function','agent','cases','case','runs','run','operations','integrations','governance','connector','infra','agent-builder'];
+ const reportingPages=['functions','function','agent','cases','case','runs','run','integrations','infra'];
+ const scoped=reportingPages.includes(tab)||(tab==='operations'&&sub!=='budget')||
+  (tab==='governance'&&['incidents','audit'].includes(sub));
  const found=Object.hasOwn(views,tab)&&recordRouteExists();
- const period=reports.includes(tab)?reportingControls():'';
+ const period=scoped?reportingControls():'';
  main.innerHTML=found?period+views[tab]():pageNotFound();
  renderHeading(main,found);
  renderWorkspaceBanner(main,found);
+ const controls=window.phase7Operations?.controlBanner();
+ if(controls)main.insertAdjacentHTML('afterbegin',controls);
  window.enhanceMobileWorkspaces?.(main,tab);
  annotateWorkspaceData(main);
  get('assistant-panel').hidden=!state.assistantOpen;
  get('assistant-panel').innerHTML=state.assistantOpen?window.assistantPanel(context()):'';
  syncPhoneAssistant();
+ window.recordPreview?.sync();
  requestAnimationFrame(drawCharts);
 }
 function toast(message){
@@ -800,12 +853,13 @@ function presenterMenu(){
   const person=resolvePresenter(role),selected=presenterPerson().name===person.name;
   return '<button class="presenter-option" type="button" data-act="set-role" data-arg="'+esc(role)+'" aria-pressed="'+selected+'"><span class="avatar">'+esc(person.initials)+'</span><span><strong>'+esc(person.name)+'</strong><small>'+esc(person.role+' · '+person.team)+'</small></span>'+(selected?badge('Current','good'):icon('ChevronRight'))+'</button>';
  }).join('');
- showDialog('Presenter menu','<div class="presenter-options">'+assignments+'</div><div class="presenter-reset">'+btn('Reset demo data','presenter-reset','','danger')+'</div>');
+ showDialog('Presenter menu','<div class="presenter-options">'+assignments+'</div><div class="presenter-reset">'+(window.phase7Operations?.settingsButton()||'')+btn('Reset demo data','presenter-reset','','danger')+'</div>');
 }
 function showDialog(title,body){
  const d=get('detail-dialog');
  d.innerHTML='<div class="dialog-head between"><h2 id="dialog-title">'+esc(title)+'</h2><button class="btn icon-only" type="button" aria-label="Close dialog" data-act="close-dialog">'+icon('X')+'</button></div><div class="dialog-body">'+body+'</div>';
  if(!d.open)d.showModal();
+ window.recordPreview?.rewriteLinks(d);
 }
 function amlReviewSnapshot(){
  return {override:state.overrides[amlCaseId]||{},runs:state.extraRuns.filter(run=>run.caseId===amlCaseId),
@@ -1055,6 +1109,9 @@ function searchResults(q){
  ].filter(x=>x[1].length).map(([l,items])=>'<div class="kv"><dt>'+l+'</dt><dd class="stack">'+items.map(([label,route])=>link(esc(label),route)).join('')+'</dd></div>').join('')||empty('No matching records.');
 }
 function addReplay(r,c,a){
+ if(!c||!a)return;
+ const block=runControlReason(a.id,c.priority==='High');
+ if(block){toast(block);return;}
  if(c?.id===amlCaseId){
   updateAmlCase((current,save)=>{
    const runs=amlCaseRuns();
@@ -1095,11 +1152,15 @@ function addReplay(r,c,a){
  persist();get('detail-dialog').close();go('run/'+id);
 }
 function caseById(id){return allCases().find(c=>c.id===id)}
+const journeyAgents={payment:'a21',onboarding:'a01',card:'a07',loan:'a09',wealth:'a17',insurance:'a18',refund:'a20'};
+function runControlReason(agentId,urgent=false){
+ if(window.phase7Operations?.holdsAgent(agentId))return 'This agent is paused. Handle the case manually while the control is active.';
+ return window.phase7Budgets?.holdFor(agentId,{urgent})||null;
+}
 function acceptJourneyRequest(){
  const scenario=state.customerJourney.scenario;
  if(state.createdCases.some(c=>c.journeyScenario===scenario))return;
- const idByScenario={payment:'a21',onboarding:'a01',card:'a07',loan:'a09',wealth:'a17',insurance:'a18',refund:'a20'};
- const source=caseBase.find(c=>c.featured&&c.agent===idByScenario[scenario]);if(!source)return;
+ const source=caseBase.find(c=>c.featured&&c.agent===journeyAgents[scenario]);if(!source)return;
  const id='FBC-J'+(100+state.createdCases.length);
  const newCase={...source,id,journeyScenario:scenario,name:'Customer request · '+agent(source.agent).workflow,
   status:'Needs review',resolvedAt:null,verifiedOutcome:false,channel:'Bank assistant',at:Date.now(),deadline:Date.now()+day,featured:true};
@@ -1110,7 +1171,8 @@ function acceptJourneyRequest(){
 function dispatch(action,arg=''){
  if(window.settlementReview?.dispatch(action,arg)||window.genericCaseReview?.dispatch(action,arg)||window.caseQueueActions?.dispatch?.(action,arg))return;
  const confirmed=action==='journey-confirm'&&state.customerJourney?.channel==='bank'&&state.customerJourney?.request&&window.agentTrustRegistry.isVerified(state,'bank');
- const external=window.phase5Builder?.actions[action]||window.trustActions?.[action]||window.aiOpsActions?.[action]||window.assistantActions?.[action]||window.platformActions?.[action];
+ if(confirmed){const block=runControlReason(journeyAgents[state.customerJourney.scenario]);if(block){toast(block);return;}}
+ const external=window.phase7Operations?.actions?.[action]||window.phase7Budgets?.actions?.[action]||window.phase6Autonomy?.actions?.[action]||window.phase6Value?.actions?.[action]||window.phase5Builder?.actions[action]||window.trustActions?.[action]||window.aiOpsActions?.[action]||window.assistantActions?.[action]||window.platformActions?.[action];
  if(external){
   const result=external(arg,context());
   if(confirmed)acceptJourneyRequest();
@@ -1165,6 +1227,9 @@ function dispatch(action,arg=''){
   case 'review-case':{
    if(arg===amlCaseId){syncAmlReviewState();showAmlReview(caseById(arg));return;}
    const c=caseById(arg);if(!c)return;
+   if(window.phase7Operations?.ownsCase(c)){dispatch('ops-review-open',c.id);return;}
+   if(window.phase7Budgets?.ownsCase(c)){dispatch('p7-budget-review',c.id);return;}
+   if(window.phase6Autonomy?.ownsCase(c)){dispatch('autonomy-review-open',c.id);return;}
    if(window.phase5Builder?.ownsCase(c)){dispatch('p5b-review-open',c.id);return;}
    if(c.workflowId){syncRegulatoryState();showRegulatoryReview(caseById(arg));return;}
    if(window.settlementReview.open(c))return;
@@ -1254,20 +1319,43 @@ function dispatch(action,arg=''){
   case 'replay':{const r=allRuns().find(x=>x.id===arg);if(r)addReplay(r,caseById(r.caseId),agent(r.agent));return;}
   case 'agent-deploy':{
    const a=agent(arg);if(!a)return;
+   if(window.phase7Operations?.holdsAgent(arg)){toast('Release the emergency control before resuming this agent.');return;}
    if(a.builtByBank&&a.draftRoute){go(a.draftRoute);return;}
-   const current=deployment(arg),next=({Active:'Paused',Configured:'Active',Paused:'Configured',Proposed:'Configured'})[current];
-   const systems=table(['Bank system','Connection','Authority'],a.dependencies.map(id=>{
+   const current=deployment(arg);
+   const next=({Live:'Paused',Approval:'Live',Paused:'Live','Not deployed':'Approval'})[current];
+   if(!next)return;
+   const title=next==='Paused'?'Pause agent':current==='Paused'?'Resume agent':next==='Live'?'Approve deployment':'Prepare deployment';
+   const approval=state.role==='Leadership';
+   const systems=table(['Bank system','Connection','Authority'],a.dependencies.flatMap(id=>{
     const c=connector(id);
-    return [link(esc(c.name),'connector/'+id),badge(c.health),'<span class="wrap-cell">'+esc(c.owner)+'</span>'];
+    return c?[[link(esc(c.name),'connector/'+id),badge(c.health),esc(c.owner)]]:[];
    }));
-   const button=next==='Active'?'Confirm activation':next==='Paused'?'Confirm pause':'Confirm setup';
-   showDialog(button,kv([['Agent',esc(a.name)],['Deployment change',esc(displayStatus(current)+' → '+displayStatus(next))],['Bank approval owner',esc(a.approval)],['Hold or hand off',esc(a.exception)]])+
-    '<div class="page-section">'+systems+'</div><div class="actions page-section">'+btn(button,'confirm-deploy',arg+'|'+next,'primary')+link('View detailed integration contract','agent/'+arg+'/dependencies')+'</div>');
+   const reason=next==='Paused'?'<label for="p6-pause-reason"><strong>Reason for pause</strong></label>'+
+    '<textarea id="p6-pause-reason" rows="3" maxlength="500" required placeholder="Explain why the bank is pausing the agent"></textarea>'+
+    '<p id="p6-pause-error" role="alert"></p>':'';
+   showDialog(title,kv([['Agent',esc(a.name)],['Deployment change',esc(current+' → '+next)],['Bank approval owner',esc(a.approval)]])+
+    '<div class="page-section">'+(next==='Paused'?reason:systems)+'</div><div class="actions page-section">'+
+    (approval?'<p>Switch to an assigned operations role to change deployment.</p>':
+     btn(title,'confirm-deploy',arg+'|'+next,'primary'))+link('Open bank systems','agent/'+arg+'/dependencies')+'</div>');
+   get('p6-pause-reason')?.focus();
    return;
   }
   case 'confirm-deploy':{
-   const [id,next]=arg.split('|'),a=agent(id);if(!a||!['Active','Configured','Paused'].includes(next))return;
-   state.deploy[id]=next;audit('Agent deployment '+next.toLowerCase(),a.name,'Deployment updated');
+   const [id,next]=arg.split('|'), a=agent(id);
+   const current=deployment(id);
+   if(!a||a.builtByBank||state.role==='Leadership'||window.phase7Operations?.holdsAgent(id)||
+     ({Live:'Paused',Approval:'Live',Paused:'Live','Not deployed':'Approval'})[current]!==next)return;
+   if(next==='Paused'){
+    const reason=get('p6-pause-reason')?.value.trim()||'';
+    if(reason.length<3){
+     const error=get('p6-pause-error');if(error)error.textContent='Enter a reason for pausing the agent.';
+     get('p6-pause-reason')?.focus();return;
+    }
+    (state.pausedAgents ||= {})[id]={by:presenterPerson().name,reason,at:Date.now()};
+   }
+   state.deploy[id]=next;
+   audit(next==='Paused'?'Agent paused':next==='Live'?'Agent deployed':'Agent deployment sent for approval',id,
+    next==='Paused'?state.pausedAgents[id].reason:a.name+' · '+next);
    persist();get('detail-dialog').close();render();toast(a.name+' · '+next);return;
   }
   case 'agent-test':{
@@ -1280,6 +1368,7 @@ function dispatch(action,arg=''){
   }
   case 'agent-run':{
    const a=agent(arg);if(!a)return;
+   const block=runControlReason(arg);if(block){toast(block);return;}
    let c=arg===amlAgentId?caseById(amlCaseId):allCases().find(x=>x.agent===arg&&x.featured);
    if(!c){
     const id='FBC-T'+(100+state.createdCases.length);
@@ -1334,7 +1423,7 @@ document.addEventListener('input',e=>{
  if(key==='agentQuery')agentQuery=value;
  else if(['caseQuery','runQuery'].includes(key)){
   if(value)params.set('search',value);else params.delete('search');
-  history.replaceState(null,'','#'+currentHash());
+  history.replaceState(history.state,'','#'+currentHash());
  }
  else filters[key]=value;
  page=0;render();const target=document.querySelector('[data-search="'+key+'"]');target?.focus();target?.setSelectionRange(pos,pos);
@@ -1364,8 +1453,13 @@ document.addEventListener('submit',e=>{
 });
 function renderRoute(){
  const oldRoute=route,previous=currentHash(),oldScroll=window.scrollY;
- window.recordPreview?.close(false);
- const activatingTab=document.activeElement?.closest('.ab-stages a, .ab-next, .aop-tabs a, .report-trends a')?.hash===location.hash;
+ if(window.recordPreview?.sameWorkspaceChange(previous)){
+  params=new URLSearchParams(location.hash.split('?')[1]||'');
+  window.recordPreview.sync();
+  return;
+ }
+ state.assistantOpen=false;
+ const activatingTab=document.activeElement?.closest('.ab-stages a, .ab-next, .aop-tabs a, .report-trends a, .bank-function-sections a')?.hash===location.hash;
  const activatingStage=document.activeElement?.closest('[data-pipeline-stage], [data-open-pipeline]')?.hash===location.hash;
  readRoute();
  if(Object.hasOwn(entityRoute,tab)&&sub&&oldRoute.split('/').slice(0,2).join('/')!==tab+'/'+sub){
@@ -1402,7 +1496,7 @@ function renderRoute(){
  else window.scrollTo(0,0);
  if(activatingTab){
   if(tab==='overview')window.scrollTo(0,oldScroll);
-  const target=tab==='agent-builder'?'.ab-editor h2[tabindex="-1"]':tab==='overview'?'.report-trends [aria-current="page"]':'.aop-tabs [aria-current="page"]';
+  const target=tab==='agent-builder'?'.ab-editor h2[tabindex="-1"]':tab==='overview'?'.report-trends [aria-current="page"]':tab==='function'?'.bank-function-sections [aria-current="page"]':'.aop-tabs [aria-current="page"]';
   get('main-content').querySelector(target)?.focus({preventScroll:true});
  }else if(oldRoute!==route&&restored===null&&!activatingStage&&!state.assistantOpen){
   const heading=get('main-content').querySelector('h1');

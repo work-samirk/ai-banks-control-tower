@@ -409,15 +409,6 @@
   .table-domain{color:var(--quiet);font-size:12px}
   .brief-lane{display:grid;align-content:start;justify-items:start;gap:9px;padding:16px}
   .brief-lane p{font-size:12px}
-  .directory-intro{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
-  .directory-intro>div{padding:15px;background:#eaf2ff;border:1px solid #d9e6f8;border-radius:12px}
-  .directory-intro strong{display:inline-block;margin-left:9px;vertical-align:middle}
-  .directory-intro p{margin-top:7px;font-size:12px}
-  .directory-tile{display:grid;gap:10px;align-content:start}
-  .directory-tile h2 .text-link{font-size:17px;color:var(--ink)}
-  .directory-tile p{font-size:12px}
-  .directory-values{display:grid;grid-template-columns:1fr 1fr;gap:8px;border-top:1px solid var(--line);padding-top:10px}
-  .directory-values b,.directory-values small{display:block;font-size:12px}
   .function-banner{display:flex;align-items:center;gap:14px;background:#edf5ff;border:1px solid #d7e5f8;padding:19px;border-radius:12px;margin-bottom:12px}
   .function-banner h1{font-size:clamp(24px,2.6vw,34px)}
   .function-banner p{font-size:12px;margin-top:5px}
@@ -431,8 +422,7 @@
   .brief-chain>span{display:flex;align-items:center;gap:6px;font-size:12px;font-weight:620;background:#f2f6fb;border-radius:9px;padding:5px 8px}
   .brief-chain>span .glyph{height:24px;width:24px}
   .brief-chain>span .icon{width:14px;height:14px}
-  @media(max-width:1050px){.function-owner{display:none}}
-  @media(max-width:780px){.brief-hero{padding:18px}.brief-hero .actions{align-self:flex-start}.directory-intro,.directory-values{grid-template-columns:1fr}.function-banner{align-items:flex-start;padding:13px}}
+  @media(max-width:780px){.brief-hero{padding:18px}.brief-hero .actions{align-self:flex-start}.function-banner{align-items:flex-start;padding:13px}}
 /* marketCss */
 .case-preview-groups{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
 .case-preview{min-width:0;padding:12px;border:1px solid #dce5ef;border-radius:10px}
@@ -1047,7 +1037,7 @@
 
 /* Phone layouts for the executive brief and the bank function drill-downs. */
 @media (max-width: 767px) {
-  #main-content:has(.brief-hero, .directory-intro, .function-banner) {
+  #main-content:has(.brief-hero, .function-banner) {
     --leadership-edge: 14px;
     --leadership-border: #dbe6f3;
   }
@@ -1071,8 +1061,7 @@
   .brief-hero .actions { align-self: stretch; }
   .brief-hero .actions .btn { flex: 1 1 116px; }
 
-  .brief-navigation,
-  .function-banner + .tabs {
+  .brief-navigation {
     align-items: stretch;
     gap: 4px;
     padding: 4px;
@@ -1086,8 +1075,7 @@
     scroll-snap-type: x proximity;
   }
 
-  .brief-navigation .btn,
-  .function-banner + .tabs .tab-link {
+  .brief-navigation .btn {
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -1101,19 +1089,12 @@
     scroll-snap-align: start;
   }
 
-  .function-banner + .tabs .tab-link.selected {
-    color: var(--blue);
-    background: var(--paper);
-    border-color: #e0eafa;
-    box-shadow: 0 1px 4px #12365d18;
-  }
-
   .brief-marker { margin: 24px 0 10px; }
   .brief-marker h2 { font-size: 21px; }
 
 
-  :is(.brief-hero, .directory-tile, .brief-lane) .actions .btn,
-  #main-content:has(.brief-hero, .function-banner, .directory-intro) .panel > .actions .btn {
+  :is(.brief-hero, .brief-lane) .actions .btn,
+  #main-content:has(.brief-hero, .function-banner) .panel > .actions .btn {
     min-height: 44px;
   }
 
@@ -1224,7 +1205,7 @@
     line-height: 1.4;
   }
 
-  #main-content:has(.brief-hero, .function-banner) .table-wrap:has(td[data-label]) td:not(:first-child):not([data-label=""])::before {
+  #main-content:has(.brief-hero) .table-wrap:has(td[data-label]) td:not(:first-child):not([data-label=""])::before {
     content: attr(data-label);
     display: block;
     color: var(--quiet);
@@ -1265,37 +1246,6 @@
   }
 
   #main-content:has(.function-banner) span.wrap-cell { display: block; min-width: 0; max-width: none; line-height: 1.45; }
-
-  .directory-intro {
-    gap: 7px;
-    background: var(--paper);
-    border: 1px solid var(--leadership-border);
-    border-radius: 14px;
-    padding: 4px 12px;
-  }
-
-  .directory-intro > div {
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr);
-    align-items: center;
-    column-gap: 8px;
-    padding: 8px 0;
-    border: 0;
-    background: transparent;
-  }
-
-  .directory-intro > div + div { border-top: 1px solid var(--line); border-radius: 0; }
-  .directory-intro strong { margin: 0; }
-  .directory-intro p { grid-column: 2; margin: 0; }
-  .directory-tile { gap: 8px; }
-  .directory-tile h2 .text-link { display: block; padding: 5px 0; }
-  .directory-tile p { font-size: 13px; line-height: 1.45; }
-  .directory-tile .actions { gap: 7px; }
-  .directory-tile .actions .btn { flex: 1 1 115px; }
-  .directory-values { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); }
-  .directory-values > div { overflow-wrap: anywhere; }
-  .directory-values small { color: var(--quiet); }
-  .directory-values b { color: var(--ink); font-size: 12px; }
 
   .function-banner {
     display: grid;
@@ -1832,4 +1782,186 @@
  .trust-identity-icon{width:27px;height:27px}
  .trust-identity-link>.trust-chip{grid-column:2;grid-row:2}
  .trust-identity-link>.icon{grid-column:3;grid-row:1 / span 2}
+}
+
+/* Bank Functions uses the same navigation on the scorecard and every function page. */
+.bank-functions-workspace {
+  container: bank-functions / inline-size;
+  min-width: 0;
+}
+.bank-functions-layout {
+  display: grid;
+  grid-template-columns: clamp(185px, 23cqi, 218px) minmax(0, 1fr);
+  align-items: start;
+  gap: 16px;
+}
+.bank-functions-main { min-width: 0; }
+.bank-function-pane {
+  position: sticky;
+  top: 79px;
+  max-height: calc(100dvh - 95px);
+  overflow: auto;
+  padding: 10px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--card-radius);
+  scrollbar-width: thin;
+}
+#main-content .bank-function-pane h2 {
+  margin: 4px 7px 9px;
+  color: var(--text-muted);
+  font-size: 13px;
+  font-weight: 650;
+}
+.bank-function-pane a {
+  display: flex;
+  align-items: center;
+  min-height: 38px;
+  gap: 9px;
+  padding: 6px 8px;
+  border-radius: var(--control-radius);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 550;
+}
+.bank-function-pane a .icon { width: 16px; height: 16px; flex: none; color: var(--text-muted); }
+.bank-function-pane a:hover { background: var(--surface-2); text-decoration: none; }
+.bank-function-pane a[aria-current="page"] {
+  color: var(--accent);
+  background: var(--chip-info);
+  font-weight: 700;
+  box-shadow: inset 2px 0 var(--accent);
+}
+.bank-function-pane a[aria-current="page"] .icon { color: inherit; }
+.bank-function-pane a:focus-visible { outline-offset: -2px; }
+.bank-function-picker { display: none; }
+
+#main-content .bank-function-scorecard { padding: 0; }
+.bank-function-scorecard .panel-head { margin: 0; padding: 15px 16px 12px; }
+#main-content .bank-function-scorecard table { font-size: 13px; white-space: normal; }
+.bank-function-scorecard thead th {
+  border-radius: 0;
+  white-space: normal;
+  line-height: 1.2;
+}
+#main-content .bank-function-scorecard :is(th,td) { padding: 10px 12px; }
+#main-content .bank-function-scorecard :is(thead th:first-child,thead th:last-child) { border-radius: 0; }
+#main-content .bank-function-scorecard :is(th,td):not(:first-child) { text-align: right; }
+#main-content .bank-function-scorecard tbody th {
+  background: transparent;
+  color: var(--text);
+  font-weight: 550;
+}
+.bank-function-scorecard tbody tr { position: relative; }
+.bank-function-scorecard tbody tr:focus-within { background: var(--surface-2); }
+.bank-function-scorecard tbody tr:last-child th { border-bottom: 0; }
+.bank-function-row-link {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  width: fit-content;
+  color: var(--accent);
+  font-weight: 650;
+}
+.bank-function-row-link::after { position: absolute; inset: 0; content: ""; cursor: pointer; }
+.bank-function-row-link .icon { width: 15px; height: 15px; flex: none; }
+.bank-function-row-link .icon:last-child { opacity: .55; width: 12px; height: 12px; }
+.bank-function-gap {
+  display: block;
+  margin: 2px 0 0 22px;
+  color: var(--status-warn);
+  line-height: 1.25;
+  font-size: 11px;
+}
+.bank-function-health { display: inline-flex; align-items: baseline; gap: 5px; color: var(--text-muted); }
+.bank-function-health::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  background: currentColor;
+  border-radius: 50%;
+  flex: none;
+}
+.bank-function-health.healthy { color: var(--status-ok); }
+.bank-function-health.degraded { color: var(--status-risk); }
+.bank-function-health.pending { color: var(--status-warn); }
+.bank-function-mobile-metrics { display: none; }
+
+#main-content .bank-function-sections {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0 0 14px;
+  padding: 4px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--card-radius);
+  scrollbar-width: thin;
+}
+.bank-function-sections > a {
+  flex: none;
+  padding: 8px 10px;
+  border-bottom: 0;
+  color: var(--text-muted);
+}
+.bank-function-sections > a.selected {
+  background: var(--chip-info);
+  color: var(--accent);
+  box-shadow: inset 0 -2px var(--accent);
+}
+#main-content .function-banner.workspace-banner { justify-content: flex-start; flex-wrap: wrap; }
+.bank-function-title { flex: 1 1 60%; min-width: 0; overflow-wrap: anywhere; }
+
+@container bank-functions (max-width: 735px) {
+  .bank-functions-layout { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .bank-function-pane { display: none; }
+  .bank-function-picker {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    gap: 10px;
+    width: min(100%, 440px);
+    padding: 7px 9px 7px 12px;
+    color: var(--text);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--card-radius);
+    font-size: 13px;
+    font-weight: 650;
+  }
+  .bank-function-picker select { width: 100%; min-height: 44px; font-size: 15px; }
+}
+@container bank-functions (max-width: 475px) {
+  .bank-function-picker { grid-template-columns: minmax(0, 1fr); gap: 5px; padding: 9px 10px; }
+  .bank-function-scorecard table { table-layout: fixed; }
+  .bank-function-scorecard thead th:first-child { width: 53%; }
+  .bank-function-scorecard .bank-function-score-wide { display: none; }
+  #main-content .bank-function-scorecard :is(th,td) { padding: 7px; font-size: 12px; overflow-wrap: anywhere; }
+  #main-content .bank-function-scorecard :is(th,td):first-child { padding-left: 12px; }
+  #main-content .bank-function-scorecard :is(th,td):nth-child(4) { padding-right: 12px; }
+  .bank-function-row-link .icon:last-child { display: none; }
+  .bank-function-mobile-metrics {
+    display: block;
+    margin: 2px 0 0 22px;
+    color: var(--text-muted);
+    line-height: 1.25;
+    font-size: 11px;
+  }
+}
+@media (min-width: 768px) {
+  .bank-functions-main .table-wrap :is(th,td) { white-space: normal; }
+  .bank-functions-main .table-wrap .numeric-column { white-space: nowrap; }
+}
+@media (max-width: 767px) {
+  #main-content .bank-functions-main .p5-detail-section { scroll-margin-top: 14px; }
+  #main-content .function-banner.workspace-banner .function-owner {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 8px;
+    margin: 4px 0 0;
+    padding: 0;
+    background: none;
+    border: 0;
+  }
+  #main-content .bank-function-picker select { font-size: 16px; }
 }

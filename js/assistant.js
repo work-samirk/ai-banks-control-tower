@@ -151,7 +151,10 @@
     const exceptions = runs.filter(isTechnicalException);
     const failedCases = new Set(exceptions.map(row => row.caseId));
     const unresolved = collection(ctx,'cases').filter(row => failedCases.has(row.id) && row.status !== 'Resolved');
-    const workload = clients.length ? ' Dependent workflows include ' + clients.slice(0, 3).map(nameOf).join(', ') + '.' : '';
+    const affected=window.phase6Data?.connectionFix?clients.filter(candidate=>window.phase6Data.connectionFix(
+      candidate,caseCohorts(current).open||[],connector,deployment)):clients;
+    const workload = affected.length ? ' ' + plural(affected.length,'live agent') +
+      ' with open work: ' + affected.slice(0,3).map(nameOf).join(', ') + '.' : '';
     return reply(nameOf(connection) + ' is marked ' + connection.health.toLowerCase() + '. ' +
       plural(clients.length,'catalogue agent') + ' depend on it. In ' + reportingLabel(current) + ', there were ' +
       plural(runs.length,'attempt') + ' through this connector, including ' + plural(exceptions.length,'technical exception') +
@@ -188,7 +191,7 @@
       (monthly.unpricedRecords ? ' The budget comparison covers priced usage.' : '');
     const periodScope = asksWeek ? {period:'7',...dateBookmark(week)} : {};
     const links = [[asksWeek ? 'See the 7-day usage report' : 'Open Usage & Cost', asksWeek ?
-      routeURL('operations',periodScope) : 'operations'],['Review budget and forecast','operations/budget']];
+      routeURL('operations/spend',periodScope) : 'operations'],['Review budget and forecast','operations/budget']];
     return reply(spendText + ' ' + budgetText,links);
   }
 

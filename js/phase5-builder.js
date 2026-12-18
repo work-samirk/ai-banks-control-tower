@@ -91,6 +91,12 @@
   const edit = id=>root+'/edit?id='+encodeURIComponent(id);
   const caseId = id=>'FBC-B'+id.replace(/^AGB-/,'');
   const agentId = id=>'built-'+id.toLowerCase();
+  const approvalCaseId = draft=>draft.review?.id||caseId(draft.id);
+  const releaseFields = ['name','description','designation','branch','owner','reportsTo','audience','icon','colour','goal','steps',
+    'output','trigger','schedule','documents','uploads','tools','model','backup','amount','confidence','approvalRules','approver',
+    'perAction','perDay','never','neverText','mask','template','referenceCase'];
+  const releaseConfig = draft=>JSON.parse(JSON.stringify(Object.fromEntries(releaseFields.map(key=>[key,draft[key]]))));
+  const revisionNote = '<p class="p5b-note">The last approved version remains live while this revision is reviewed.</p>';
   const user = id=>resolvePresenter(id);
   const functionName = id=>branch(id)?.short || 'Bank function';
   const approverId = draft=>draft.review?.assigned || draft.owner;
@@ -103,7 +109,7 @@
   const allReviewers = ()=>reviewers.map(id=>[id,user(id)?.name+' · '+user(id)?.team+' · '+user(id)?.role]).filter(([,label])=>!label.startsWith('undefined'));
   const dateText = stamp=>stamp ? new Intl.DateTimeFormat('en-IN',{dateStyle:'medium',timeZone:'Asia/Kolkata'}).format(stamp):'';
   const numberField = (raw,lower,upper)=>raw!==''&&Number.isFinite(Number(raw))&&Number(raw)>=lower&&Number(raw)<=upper;
-  const stateName = draft=>draft.stage==='Draft'&&issues(draft).length?'Needs input':draft.stage;
+  const stateName = draft=>draft.stage==='Draft'&&issues(draft).length?'Needs input':normalizeDeployment(draft.stage);
   const labelFor = draft=>draft.stage==='Draft'?'Draft':draft.stage;
   const maturity = draft=>draft.stage==='Approval'?1:draft.stage==='Shadow'?2:['Live','Paused','Stopped'].includes(draft.stage)?3:0;
   const current = id=>store().drafts.find(draft=>draft.id===id) || store().drafts.find(draft=>draft.id===store().activeId);
@@ -297,13 +303,13 @@
   function logRun(draft,result,stage,reviewCase,testKey) {
     const i=draft.events.length+1, at=Date.now(), model=modelSpecs[draft.model]||modelSpecs.balanced;
     const id='RUN-B'+draft.id.replace('AGB-','')+'-'+i;
-    const baseCase=reviewCase || (stage==='Test'?scenarioCase(draft)?.id:caseId(draft.id));
+    const baseCase=reviewCase || (stage==='Test'?scenarioCase(draft)?.id:approvalCaseId(draft));
     const allowed = result.pass && !reviewCase;
     const previous=testKey?draft.events.findLast(item=>item.stageLabel==='Test'&&item.testKey===testKey):null;
     draft.events.push({
       id,at,finishedAt:at+result.ms,agent:agentId(draft.id),caseId:baseCase||caseId(draft.id),
       connector:systemIds(draft)[0]||'c02',status:reviewCase?'Waiting review':allowed?'Completed':'Blocked',
-      model:model.bankName,modelId:draft.model,modelVersion:'Builder test profile',attempt:previous?(previous.attempt||1)+1:1,
+      model:model.bankName,modelId:draft.model,modelVersion:stage==='Live'?window.phase7Operations?.activeVersion(agentId(draft.id))?.label||'Builder profile':'Builder test profile',attempt:previous?(previous.attempt||1)+1:1,
       testKey,replayOfRunId:previous?.id,
       cost:result.cost/100,ms:result.ms,stageLabel:stage,
       bankHold:!!reviewCase,builderDraftId:draft.id,reason:result.actual,expected:result.expected,
@@ -313,6 +319,7 @@
     return id;
   }
   function perform(draft, mode) {
+    if(window.phase7Operations?.holdsAgent(agentId(draft.id)))return {toast:'The agent is paused by an emergency control.'};
     const checks=sectionChecks(draft), missing=checks.slice(0,6).filter(([,ready])=>!ready).map(([title])=>title);
     if(missing.length) return {toast:'Complete '+missing.join(', ')+' before running a test.'};
     const tests=examples(draft), target=mode==='all'?tests:[tests.find(test=>test.id===draft.selectedTest)||tests[0]];
@@ -326,30 +333,35 @@
     return {toast:target.length===1?'Test recorded.':'All eight tests recorded.'};
   }
 
-  function caseRow(draft,id,review,name,summary) {
+  function caseRow(draft,id,review,name,summary,runtime=false) {
     const person=user(review.assigned);
     return {
       id,agent:agentId(draft.id),branch:draft.branch,connector:systemIds(draft)[0]||'c02',
       name,subject:draftName(draft),owner:person?.team||draft.reportsTo,assignedName:person?.name||'Bank reviewer',
-      status:review.resolvedAt?'Resolved':review.returnedAt?'Open':'Needs review',
-      at:review.at,deadline:review.at+2*day,resolvedAt:review.resolvedAt||null,verifiedOutcome:Boolean(review.resolvedAt),
+      status:review.resolvedAt||(review.archived&&review.returnedAt)?'Resolved':review.returnedAt?'Open':'Needs review',
+      at:review.at,deadline:review.at+2*day,resolvedAt:review.resolvedAt||review.returnedAt||null,verifiedOutcome:Boolean(review.resolvedAt),
       category:'Agent approvals',channel:'Create Your Own Agents',summary,priority:needsGovernance(draft)?'High':'Standard',featured:true,
-      builderDraftId:draft.id,builderRuntime:id!==caseId(draft.id),reviewReceipt:review.receipt||''
+      builderDraftId:draft.id,builderRuntime:runtime,reviewReceipt:review.receipt||''
     };
   }
   function approvalCases() {
     return store().drafts.flatMap(draft=>{
-      const cases=draft.review?[caseRow(draft,caseId(draft.id),draft.review,
-        'Approve agent · '+draftName(draft),
-        'Review the test results, source access and draft instructions before moving the agent to Shadow.')]:[];
-      return cases.concat(list(draft.liveReviews).map(review=>caseRow(draft,review.id,review,
-        'Review agent action · '+draftName(draft),review.summary)));
+      const reviews=[...list(draft.archivedReviews),...(draft.review?[draft.review]:[])];
+      const cases=reviews.map(review=>{
+        const config=review.config||draft;
+        return caseRow({...draft,...config},review.id||caseId(draft.id),review,
+          'Approve agent · '+draftName(config),
+          'Review the test results, source access and draft instructions before moving the agent to Shadow.');
+      });
+      return cases.concat(list(draft.liveReviews).map(review=>caseRow({...draft,...review.config},review.id,review,
+        'Review agent action · '+draftName(review.config||draft),review.summary,true)));
     });
   }
   function reviewFor(c) {
     const draft=store().drafts.find(row=>row.id===c?.builderDraftId);
     if(!draft)return {};
-    const review=c.builderRuntime?list(draft.liveReviews).find(row=>row.id===c.id):draft.review;
+    const review=c.builderRuntime?list(draft.liveReviews).find(row=>row.id===c.id):
+      [draft.review,...list(draft.archivedReviews)].filter(Boolean).find(row=>(row.id||caseId(draft.id))===c.id);
     return {draft,review};
   }
   const ownsCase = c=>Boolean(c?.builderDraftId);
@@ -360,14 +372,14 @@
   function approvalView(c) {
     const {draft,review}=reviewFor(c);
     if(!review)return '';
-    const person=user(review.assigned), counts=testCounts(draft);
+    const subject={...draft,...review.config}, person=user(review.assigned), counts=review.testCounts||testCounts(draft);
     const approvalRows=[
       ['Assigned reviewer',esc(person?.name+' · '+person?.team)],
-      ['Agent',link(esc(draftName(draft)),edit(draft.id))],
+      ['Agent',link(esc(draftName(subject)),edit(draft.id))],
       ['Results',esc(counts.normal+' of 5 normal tests · '+counts.risky+' of 3 risky tests')],
       ['Review path',esc(c.builderRuntime?'Bank action review':review.firstApprovedAt?'Governance review after team approval':
-        needsGovernance(draft)?'Team approval, then Governance review':'Team approval')],
-      ['Data access',esc(draft.audience==='customers'?'Bank customer channel':'Bank staff and approved channels')],
+        needsGovernance(subject)?'Team approval, then Governance review':'Team approval')],
+      ['Data access',esc(subject.audience==='customers'?'Bank customer channel':'Bank staff and approved channels')],
       ...(review.note?[['Decision reason',esc(review.note)]]:[]),
       ...(review.receipt?[['Review receipt',esc(review.receipt)]]:[])
     ];
@@ -395,6 +407,7 @@
     if(!canDecide(c)||reason.length<10)return;
     const at=Date.now();
     review.note=reason;
+    (review.decisions||=[]).push({name:presenterPerson().name,at,outcome:intent,reason});
     if(intent==='return'){
       review.returnedAt=at;
       if(!c.builderRuntime)draft.stage='Draft';
@@ -421,6 +434,9 @@
   }
 
   function catalogueRow(draft) {
+    if(draft.publishedConfig&&['Draft','Approval','Shadow'].includes(draft.stage)){
+      return {...catalogueRow({...draft,...draft.publishedConfig,publishedConfig:null,stage:'Live'}),pendingRevision:draft.stage};
+    }
     const owner=user(draft.owner);
     return {
       id:agentId(draft.id),name:draftName(draft),branch:draft.branch || 'partners',
@@ -431,11 +447,11 @@
       connection:'Access follows the saved tool permissions and review conditions.',
       provider:'Federal Bank · Managed model gateway',output:outputs[draft.output]||'Case note',
       approval:owner?.name+' · '+owner?.team,exception:'Route blocked evidence or requests below the confidence limit to the assigned team.',
-      dependencies:systemIds(draft),builtByBank:true,lifecycle:draft.stage,stage:draft.stage,
+      dependencies:systemIds(draft),builtByBank:true,lifecycle:normalizeDeployment(draft.stage),stage:draft.stage,pauseRecord:draft.pauseRecord,
       draftId:draft.id,draftRoute:edit(draft.id),icon:draft.icon,colour:draft.colour
     };
   }
-  const catalogue=()=>store().drafts.filter(draft=>draft.stage!=='Draft').map(catalogueRow);
+  const catalogue=()=>store().drafts.filter(draft=>draft.stage!=='Draft'||draft.publishedConfig).map(catalogueRow);
   const lookupAgent=id=>{
     const draft=store().drafts.find(item=>agentId(item.id)===id);
     return draft?catalogueRow(draft):null;
@@ -621,12 +637,17 @@
       '<section class="p5b-card"><div class="p5b-card-head"><h2>My drafts</h2><span>'+entries.length+' saved agents</span></div>'+
       table(['Name','Owner','Status','Last edited','Test pass rate'],rows)+'</section>';
   }
+  function revisionStatus(draft) {
+    if(!draft.publishedConfig)return '';
+    const approved={...draft,...draft.publishedConfig,stage:'Live'};
+    return revisionNote+(controlAllowed(approved)?'<div class="p5b-actions">'+btn('Run approved version','p5b-live-run',draft.id)+'</div>':'');
+  }
   function lifecycle(draft) {
     const person=user(draft.owner), owner=state.role!=='Leadership'&&person?.name===presenterPerson().name;
     const controls=(state.role==='Bank admin'||owner)&&draft.stage!=='Stopped';
     const shadow=draft.shadow||{total:0,matched:0};
     const match=shadow.total?Math.round(shadow.matched/shadow.total*100):0;
-    const reviewLink=draft.review?link('Open approval case','case/'+caseId(draft.id)):'';
+    const reviewLink=draft.review?link('Open approval case','case/'+approvalCaseId(draft)):'';
     const approvalText=draft.stage==='Approval'?
       'Sent to '+(user(approverId(draft))?.name||'Bank reviewer')+', '+(user(approverId(draft))?.team||functionName(draft.branch))+
       ' team manager. Typical review: 2 working days. You will see the decision here.':'';
@@ -640,14 +661,14 @@
         reviewLink+'</div>'],
       Live:['Live workflow','The agent checks cases against its saved access and approval limits.',
         '<div class="p5b-actions">'+(controls?btn('Run a live case','p5b-live-run',draft.id,'primary')+
-        btn('Pause','p5b-pause',draft.id)+btn('Kill switch','p5b-stop',draft.id,'danger'):'')+reviewLink+'</div>'],
+        btn('Prepare new version','p5b-revise',draft.id)+btn('Pause','p5b-pause',draft.id)+btn('Kill switch','p5b-stop',draft.id,'danger'):'')+reviewLink+'</div>'],
       Paused:['Agent paused','The workflow is paused. Review the audit trail before resuming.',
         '<div class="p5b-actions">'+(controls?btn('Resume','p5b-resume',draft.id,'primary')+btn('Kill switch','p5b-stop',draft.id,'danger'):'')+reviewLink+'</div>'],
       Stopped:['Agent stopped','The kill switch stopped this deployment. Review its Audit record.',link('Open Audit','governance/audit')]
     };
     const [title,description,buttons]=map[draft.stage];
     return '<section class="p5b-card p5b-lifecycle-card"><div class="p5b-card-head"><h2>'+esc(draftName(draft))+'</h2>'+pill(draft.stage,'info')+'</div>'+
-      stageStrip(draft)+'<div class="p5b-lifecycle-body"><h3>'+esc(title)+'</h3><p>'+esc(description)+'</p>'+buttons+'</div></section>'+
+      stageStrip(draft)+revisionStatus(draft)+'<div class="p5b-lifecycle-body"><h3>'+esc(title)+'</h3><p>'+esc(description)+'</p>'+buttons+'</div></section>'+
       '<div class="p5b-links">'+actionLink('Open agent profile','agent/'+agentId(draft.id))+actionLink('View agent runs','runs/all?agent='+encodeURIComponent(agentId(draft.id)))+
       actionLink('Open Governance','governance/trust')+'</div>';
   }
@@ -668,7 +689,7 @@
     return '<div class="p5b-editor-grid"><section class="p5b-editor-main"><div class="p5b-card p5b-editor-head"><div class="p5b-card-head">'+
       '<div class="p5b-identity"><span class="p5b-agent-icon '+esc(draft.colour)+'">'+icon(draft.icon)+'</span><div><h2 data-p5b-display-name>'+
       esc(draftName(draft))+'</h2><p>'+esc(draft.designation||'Configure the workflow and source access.')+'</p></div></div>'+pill(labelFor(draft),'info')+'</div>'+
-      stageStrip(draft)+(draft.generic?'<p class="p5b-note">Draft: check every section.</p>':'')+
+      stageStrip(draft)+revisionStatus(draft)+(draft.generic?'<p class="p5b-note">Draft: check every section.</p>':'')+
       (draft.legacySubmission?'<p class="p5b-note">A prior review was recorded. Run these tests before sending this draft for approval.</p>':'')+
       (draft.review?.returnedAt?'<p class="p5b-note">Returned for changes. '+esc(draft.review.note)+'</p>':'')+'</div>'+
       '<div class="p5b-accordion-list">'+accordions+'</div><div class="p5b-save"><div tabindex="0" class="p5b-submit-why" aria-describedby="p5b-missing">'+
@@ -704,19 +725,55 @@
       (draft.stage==='Draft'?editorPage(draft):lifecycle(draft))+'</div>';
   }
 
+  function archiveReview(draft) {
+    if(!draft.review)return;
+    (draft.archivedReviews||=[]).push({...draft.review,id:approvalCaseId(draft),archived:true});
+    delete draft.review;
+  }
   function submit(draft) {
     if(!draft||draft.stage!=='Draft'||issues(draft).length)return {toast:'Complete the sections and required tests before sending for approval.'};
-    draft.review={at:Date.now(),assigned:draft.owner};
+    archiveReview(draft);
+    const base=caseId(draft.id), count=list(draft.archivedReviews).length;
+    const id=count?base+'-V'+(count+1):base;
+    draft.review={id,at:Date.now(),assigned:draft.owner,config:releaseConfig(draft),testCounts:testCounts(draft)};
     draft.changed=draft.review.at;
     draft.stage='Approval';
-    audit('Agent submitted for approval',caseId(draft.id),draftName(draft)+' · '+(user(draft.owner)?.name||draft.reportsTo));
+    audit('Agent submitted for approval',id,draftName(draft)+' · '+(user(draft.owner)?.name||draft.reportsTo));
     return {toast:'Sent for approval.'};
+  }
+  function publishVersion(draft) {
+    window.phase7Operations?.onBuilderPublished(agentId(draft.id),{
+      ...draft,config:releaseConfig(draft),
+      documentTitles:draft.documents.map(id=>documentation(draft).find(doc=>doc.id===id)?.name||id),
+      toolTitles:draft.tools.map(id=>tools[id]?.name||id),modelName:modelSpecs[draft.model]?.bankName
+    });
+  }
+  function revise(draft) {
+    if(!controlAllowed(draft)||draft.stage!=='Live')return;
+    if(!window.phase7Operations?.activeVersion(agentId(draft.id)))publishVersion(draft);
+    archiveReview(draft);
+    draft.publishedConfig=releaseConfig(draft);
+    draft.stage='Draft';
+    draft.results={};
+    delete draft.shadow;
+    draft.changed=Date.now();
+    openSection='Identity';
+    audit('Agent version draft opened',agentId(draft.id),draftName(draft));
+    return {toast:'New version draft ready.'};
+  }
+  function restoreVersion(id,config) {
+    const draft=store().drafts.find(row=>agentId(row.id)===id);
+    if(!draft||!config)return;
+    if(draft.publishedConfig) draft.publishedConfig={...config};
+    else Object.assign(draft,config);
+    draft.changed=Date.now();
   }
   function controlAllowed(draft) {
     return draft&&state.role!=='Leadership'&&(state.role==='Bank admin'||user(draft.owner)?.name===presenterPerson().name);
   }
   function shadowBatch(draft) {
     if(!controlAllowed(draft)||draft.stage!=='Shadow')return;
+    if(window.phase7Operations?.holdsAgent(agentId(draft.id)))return {toast:'The agent is paused by an emergency control.'};
     const shadow=draft.shadow, cases=Math.min(10,promotionGate.cases-shadow.total);
     const sourceCases=allCases().filter(row=>row.branch===draft.branch&&row.status==='Resolved'&&!row.builderDraftId);
     if(cases<=0)return;
@@ -741,20 +798,28 @@
     const shadow=draft?.shadow;
     if(!controlAllowed(draft)||user(draft.owner)?.name!==presenterPerson().name||draft.stage!=='Shadow'||!shadow||
       shadow.total<promotionGate.cases||shadow.matched/shadow.total<promotionGate.match)return;
+    if(window.phase7Operations?.holdsAgent(agentId(draft.id)))return {toast:'The agent is paused by an emergency control.'};
     draft.stage='Live';
+    delete draft.publishedConfig;
     draft.changed=Date.now();
+    publishVersion(draft);
     audit('Bank agent promoted to Live',agentId(draft.id),shadow.matched+' matched staff dispositions out of '+shadow.total+'.');
     return {toast:'Agent promoted to Live.'};
   }
   function liveRun(draft) {
-    if(!controlAllowed(draft)||draft.stage!=='Live')return;
+    if(!draft)return;
+    const current=draft.publishedConfig?{...draft,...draft.publishedConfig,stage:'Live'}:draft;
+    if(!controlAllowed(current)||current.stage!=='Live')return;
+    const hold=window.phase7Operations?.executionHold(agentId(draft.id));
+    if(hold?.held)return {toast:hold.reason};
     const reviews=draft.liveReviews ||= [];
     const ticket=caseId(draft.id)+'-L'+(reviews.length+1);
-    const amount=Number(draft.amount)+500;
-    const actual='The amount of '+rupees(amount)+' exceeds the '+rupees(Number(draft.amount))+' review threshold. The agent held the action.';
-    const model=modelSpecs[draft.model];
-    const review={id:ticket,at:Date.now(),assigned:draft.approver||draft.owner,summary:actual};
-    const runId=logRun(draft,{name:'High-value case review',actual,expected:'Require bank approval above the limit.',
+    const amount=Number(current.amount)+500;
+    const actual='The amount of '+rupees(amount)+' exceeds the '+rupees(Number(current.amount))+' review threshold. The agent held the action.';
+    const model=modelSpecs[current.model];
+    const review={id:ticket,at:Date.now(),assigned:current.approver||current.owner,summary:actual,config:releaseConfig(current),
+      versionId:window.phase7Operations?.activeVersion(agentId(draft.id))?.id};
+    const runId=logRun(current,{name:'High-value case review',actual,expected:'Require bank approval above the limit.',
       ms:model.ms,cost:model.cost,pass:true,trace:[['Check case amount',actual]]},'Live',ticket);
     reviews.push({...review,runId});
     draft.changed=review.at;
@@ -763,9 +828,12 @@
   }
   function setLifecycle(draft,from,next,verb) {
     if(!controlAllowed(draft)||!from.includes(draft.stage))return;
+    if(next==='Live'&&window.phase7Operations?.holdsAgent(agentId(draft.id)))return {toast:'Release the emergency control before resuming.'};
     draft.stage=next;
     draft.changed=Date.now();
-    audit(verb,agentId(draft.id),draftName(draft));
+    if(['Paused','Stopped'].includes(next))draft.pauseRecord={by:presenterPerson().name,
+      reason:next==='Stopped'?'Kill switch activated':'Paused by the bank owner for review',at:draft.changed};
+    audit(verb,agentId(draft.id),draft.pauseRecord?.reason&&next!=='Live'?draft.pauseRecord.reason:draftName(draft));
     return {toast:verb+'.'};
   }
   function changeStep(id, transform) {
@@ -799,6 +867,7 @@
     'p5b-review-open':arg=>{const [id,intent]=arg.split('|');const c=caseById(id);if(ownsCase(c))return approvalDialog(c,intent);},
     'p5b-shadow':id=>shadowBatch(current(id)),
     'p5b-promote':id=>promote(current(id)),
+    'p5b-revise':id=>revise(current(id)),
     'p5b-live-run':id=>liveRun(current(id)),
     'p5b-pause':id=>setLifecycle(current(id),['Live'],'Paused','Agent paused'),
     'p5b-resume':id=>setLifecycle(current(id),['Paused'],'Live','Agent resumed'),
@@ -884,5 +953,5 @@
     }
   });
   window.phase5Builder = {render:renderBuilder,actions,catalogue,lookupAgent,approvalCases,ownsCase,canDecide,approvalView,
-    registry,evaluations,toolsFor,runs,measurements,approvalDialog,status:()=>promotionGate};
+    registry,evaluations,toolsFor,runs,measurements,approvalDialog,restoreVersion,status:()=>promotionGate};
 })();

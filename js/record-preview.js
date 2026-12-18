@@ -2,129 +2,364 @@
 
 (() => {
   const root = get('record-preview-dialog');
-  let trigger = null;
-  let restoreFocus = true;
-  const specs = {case:'Bank case',run:'Agent run',agent:'Professional agent',connector:'Bank connection'};
-  const recordBadge = (value,tone) => badge(value || 'Unavailable',tone);
-  const field = (name,value) => [name,esc(value ?? 'Unavailable')];
-  const qualifiedStaff = () => state.role!=='Leadership';
+  const phone = matchMedia('(max-width: 767px)');
+  const kinds = {
+    case:['Bank case','cases/all'], run:['Agent run','runs/all'], agent:['Professional agent','marketplace'],
+    connector:['Bank system','integrations/systems'], risk:['Fraud & risk','governance/incidents'],
+    audit:['Audit event','governance/audit'], incident:['Incident','governance/incidents']
+  };
+  const detailKeys = {recordSection:'section',recordRun:'run',recordStage:'stage'};
+  const drawerKeys = ['open',...Object.keys(detailKeys)];
+  const anchors = {
+    case:{case:'case-summary',approvals:'case-approvals',evidence:'case-evidence',execution:'case-execution',history:'case-history'},
+    run:{trace:'run-trace',io:'run-io',cost:'run-cost'},
+    agent:{about:'agent-about',dependencies:'agent-about',runs:'agent-performance',performance:'agent-performance',versions:'agent-versions'},
+    connector:{profile:'connector-profile',activity:'connector-activity',agents:'connector-agents'}
+  };
+  const expandIcon = '<svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M8 4H4v4m12-4h4v4M4 16v4h4m12-4v4h-4"/></svg>';
+  let openingTrigger = null;
+  let renderedKey = '';
+  let openedOnPhone = false;
+  let changeSequence = 0;
 
-  function summary(kind,id) {
-    if(kind==='case'){
-      const c=caseById(id);
-      if(!c)return null;
-      const a=agent(c.agent);
-      const owner=reviewerForCase(c);
-      const related=allRuns().filter(run=>run.caseId===c.id);
-      const canDecide=c.status==='Needs review'&&assignedReviewerCanDecide(c);
-      const built=window.phase5Builder.ownsCase(c);
-      const action=!canDecide?'':homeWorkspace(tab)!=='cases'?
-        actionLink('Open decision','case/'+c.id+'/approvals','primary'):
-        built?btn('Approve','p5b-review-open',c.id,'primary')+btn('Return','p5b-review-open',c.id+'|return'):
-        btn('Review decision','review-case',c.id,'primary');
-      return {title:c.name,status:recordBadge(c.status),description:c.summary,
-        facts:[field('Assigned to',owner?.name||c.owner),field('Team',c.owner),field('Function',branch(c.branch)?.short),
-         field('Agent',a?.name),field('Deadline',knownDeadline(c)?at(c.deadline)+' · '+time(c.deadline)+' IST':'No deadline recorded'),
-         field('Linked attempts',related.length)],action};
-    }
-    if(kind==='run'){
-      const r=allRuns().find(item=>item.id===id);
-      if(!r)return null;
-      const c=caseById(r.caseId), a=agent(r.agent), co=connector(r.connector);
-      const status=technicalRunStatus(r);
-      const canRetry=qualifiedStaff()&&c&&a&&!r.stageLabel&&['Failed','Blocked'].includes(status);
-      return {title:a?.name||'Execution attempt',status:recordBadge(status),description:r.result?.summary||'Technical execution record',
-        facts:[field('Case',c?.id||r.caseId||'No case link'),field('Bank system',co?.name),field('Model',r.model),
-         field('Started',at(r.at)+' · '+time(r.at)+' IST'),field('Elapsed time',Number.isFinite(r.ms)?number(r.ms)+' ms':'Unavailable'),
-         field('Estimated cost',Number.isFinite(r.cost)?rupee(r.cost):'Unavailable')],
-        action:canRetry?btn('Retry','replay-info',r.id,'primary'):actionLink('Open trace','run/'+r.id+'/trace','primary')};
-    }
-    if(kind==='agent'){
-      const a=agent(id);
-      if(!a)return null;
-      const lifecycle=deployment(id);
-      const risk=window.phase5Risk?.forAgent(id,context());
-      const ready=a.dependencies.filter(id=>connector(id)?.health==='Healthy').length;
-      return {title:a.name,status:recordBadge(lifecycle),description:a.summary,
-        facts:[field('Function',branch(a.branch)?.short),field('Bank approver',a.approval),
-         field('Source connections',ready+' of '+a.dependencies.length+' healthy'),field('Decision boundary',a.exception),
-         ...(risk?[field('Operational risk',risk.tier+' · '+risk.score+'/100')]:[])],
-        action:a.builtByBank&&a.draftRoute?actionLink('Open agent draft',a.draftRoute,'primary'):
-         qualifiedStaff()?btn(lifecycle==='Active'?'Manage deployment':'Deploy','agent-deploy',id,'primary'):''};
-    }
-    if(kind==='connector'){
-      const c=connector(id);
-      if(!c)return null;
-      return {title:c.name,status:recordBadge(c.health),description:c.summary,
-        facts:[field('Bank owner',c.owner),field('Provider',c.provider),field('Last report',c.ago),
-         field('Typical elapsed time',c.latency?number(c.latency)+' ms':'Unavailable'),
-         field('Dependent agents',catalogueAgents().filter(a=>a.dependencies.includes(c.id)).length)],
-        action:qualifiedStaff()?btn('Run check','integration-test',c.id,'primary'):''};
-    }
-    return null;
+  function split(source) {
+    const [path,query] = source.replace(/^#/,'').split('?');
+    return [path||'overview',new URLSearchParams(query)];
   }
 
-  function close(restore=true) {
-    if(!root.open)return;
-    restoreFocus=restore;
-    root.close();
+  function source(path,query) {
+    return path+(query.size?'?'+query:'');
   }
 
-  function restoreOrigin() {
-    const selected=trigger;
-    trigger=null;
-    if(!restoreFocus||!selected)return;
-    const current=selected.anchor.isConnected?selected.anchor:
-      document.querySelector('main a[href="'+CSS.escape(selected.href)+'"]');
-    (current||document.querySelector('main h1'))?.focus({preventScroll:true});
+  function withoutDrawer(route) {
+    const [path,query] = split(route);
+    drawerKeys.forEach(key=>query.delete(key));
+    return source(path,query);
   }
 
-  function open(kind,id,anchor) {
-    const info=summary(kind,id);
-    if(!info)return false;
-    restoreFocus=true;
-    trigger={anchor,href:anchor.getAttribute('href')};
-    const path=kind+'/'+id;
-    const resolved=originForRecord({hash:'#'+path},currentHash());
-    root.innerHTML='<header class="record-preview-heading"><div><div class="record-preview-reference">'+
-      esc(specs[kind])+' · '+esc(id)+'</div><h2 id="record-preview-title" tabindex="-1">'+esc(info.title)+'</h2></div>'+
-      '<button type="button" class="btn icon-only" data-preview-close aria-label="Close record preview">'+icon('X')+'</button></header>'+
-      '<div class="record-preview-content">'+info.status+'<p>'+esc(info.description||'')+'</p>'+kv(info.facts)+'</div>'+
-      '<footer class="record-preview-actions">'+info.action+actionLink('Open full page',resolved)+
-      '</footer>';
-    if(!root.open)root.showModal();
-    root.querySelector('h2').focus({preventScroll:true});
+  function parse(route) {
+    const [path,query] = split(route);
+    const value = query.get('open');
+    const [kind,id,section] = value ? value.split(':') : path.split('/');
+    if(!Object.hasOwn(kinds,kind)||!id||id.length>180)return null;
+    const detail = new URLSearchParams();
+    for(const [key,name] of Object.entries(detailKeys)){
+      const setting=query.get(value?key:name);
+      if(setting)detail.set(name,setting);
+    }
+    const sectionId=value?detail.get('section'):section;
+    detail.delete('section');
+    return {kind,id,section:sectionId||'',detail};
+  }
+
+  const active = () => params.has('open') ? parse(currentHash()) : null;
+
+  function sameWorkspace(display,next) {
+    const [path] = split(display), [target] = split(kinds[next.kind][1]);
+    if(next.kind==='risk'||next.kind==='audit'||next.kind==='incident')return path===target;
+    if(next.kind==='connector')return path==='integrations'||path==='integrations/health'||path===target;
+    return path.split('/')[0]===target.split('/')[0];
+  }
+
+  function panelRoute(base,record) {
+    const [path,query] = split(withoutDrawer(base));
+    query.set('open',record.kind+':'+record.id);
+    if(record.section)query.set('recordSection',record.section);
+    if(record.detail.has('run'))query.set('recordRun',record.detail.get('run'));
+    if(record.detail.has('stage'))query.set('recordStage',record.detail.get('stage'));
+    return source(path,query).replace(/([?&]open=[a-z]+)%3A/i,'$1:');
+  }
+
+  function legacyRoute(record,base='') {
+    const path=[record.kind,record.id,record.section].filter(Boolean).join('/');
+    const detail=new URLSearchParams(record.detail);
+    if(base)detail.set('returnTo',withoutDrawer(base));
+    return source(path,detail);
+  }
+
+  function href(kind,id,section='') {
+    const record={kind,id,section,detail:new URLSearchParams()};
+    const base=withoutDrawer(currentHash());
+    return panelRoute(sameWorkspace(base,record)?base:kinds[kind][1],record);
+  }
+
+  function recordContent(record) {
+    const previous={tab,sub,extra,params};
+    const back=withoutDrawer(currentHash());
+    tab=record.kind;sub=record.id;extra=record.section;
+    params=new URLSearchParams(record.detail);
+    params.set('returnTo',back);
+    try {
+      if(record.kind==='case')return window.opsRework.caseRecord(record.id,{panel:true});
+      if(record.kind==='run')return window.opsRework.runRecord(record.id,{panel:true});
+      if(record.kind==='agent')return window.marketRework.record(record.id,{panel:true});
+      if(record.kind==='incident')return window.phase7Operations?.incidentDetail(record.id);
+      if(record.kind==='connector')return connectorRecord(record.id);
+      return window.phase7Surfaces?.record(record.kind,record.id,{panel:true,section:record.section});
+    }finally{
+      ({tab,sub,extra,params}=previous);
+    }
+  }
+
+  function exists(kind,id) {
+    if(kind==='risk'||kind==='audit')return Boolean(window.phase7Surfaces?.record(kind,id,{panel:false}));
+    if(kind==='incident')return Boolean(window.phase7Operations?.incidentDetail(id));
+    return false;
+  }
+
+  function fullPage(kind,id) {
+    const item=kind==='incident'?window.phase7Operations?.incidentDetail(id):
+      window.phase7Surfaces?.record(kind,id,{panel:false,section:extra});
+    if(!item)return pageNotFound();
+    return head(esc(item.title),esc(item.subtitle||item.reference||id),detailBackLink(kinds[kind][1],navLabel(homeWorkspace(kind))||'Governance'))+
+      '<div class="phase5-record-stack">'+item.body+'</div>'+(item.actions?'<div class="actions page-section">'+item.actions+'</div>':'');
+  }
+
+  function rewriteLinks(container) {
+    if(!container)return;
+    for(const anchor of container.querySelectorAll('a[href^="#"]')){
+      if(anchor.hasAttribute('data-open-full')||anchor.target||anchor.hasAttribute('download'))continue;
+      const original=anchor.dataset.recordLink||anchor.hash.slice(1);
+      const record=parse(original);
+      if(!record)continue;
+      const [path]=split(original);
+      if(!split(original)[1].has('open')&&path.split('/').slice(0,2).join('/')===tab+'/'+sub&&!root.contains(anchor))continue;
+      anchor.dataset.recordLink=original;
+      const inPanel=root.contains(anchor), base=withoutDrawer(currentHash());
+      anchor.href='#'+panelRoute(inPanel||sameWorkspace(base,record)?base:kinds[record.kind][1],record);
+    }
+  }
+
+  function commit(hash,metadata,replace=false) {
+    history[replace?'replaceState':'pushState']({...history.state,recordDrawer:metadata},'','#'+hash);
+    renderRoute();
+  }
+
+  function open(record,anchor) {
+    const inPanel=Boolean(anchor&&root.contains(anchor));
+    const previous=active(), base=withoutDrawer(currentHash());
+    let saved=history.state?.recordDrawer;
+    const sameRecord=previous&&previous.kind===record.kind&&previous.id===record.id;
+    if(inPanel&&previous){
+      if(!saved?.depth&&!sameRecord){
+        history.replaceState(history.state,'','#'+base);
+        saved={depth:1,trail:[]};
+        history.pushState({...history.state,recordDrawer:saved},'','#'+panelRoute(base,previous));
+      }
+      const trail=saved?.trail||[];
+      const changed=panelRoute(base,record);
+      if(changed===location.hash.slice(1)) {
+        moveToSection(record);
+        return;
+      }
+      commit(changed,sameRecord?{...saved,depth:saved?.depth||0,trail}:
+        {depth:(saved?.depth||0)+1,trail:[...trail,currentHash()].slice(-5)},sameRecord);
+      return;
+    }
+    openingTrigger=anchor?{anchor,href:anchor.getAttribute('href'),label:anchor.textContent.trim()}:null;
+    const home=sameWorkspace(base,record)?base:kinds[record.kind][1];
+    const replace=Boolean(previous&&base===home&&saved?.depth===1);
+    if(base!==home)history.pushState(null,'','#'+home);
+    commit(panelRoute(home,record),{depth:1,trail:[]},replace);
+  }
+
+  function follow(target) {
+    const record=active()&&parse(target);
+    if(!record||split(target)[1].has('open'))return false;
+    const marker=root.querySelector('h2');
+    if(!marker)return false;
+    open(record,marker);
     return true;
   }
 
-  root.addEventListener('close',restoreOrigin);
-  root.addEventListener('click',event=>{
-    if(event.target===root||event.target.closest('[data-preview-close]'))close();
-  });
-  document.addEventListener('click',event=>{
-    if(event.button!==0||event.altKey||event.ctrlKey||event.metaKey||event.shiftKey||event.defaultPrevented)return;
-    const anchor=event.target.closest('a[href^="#"]');
-    if(!anchor){
-      if(event.target.closest('#record-preview-dialog [data-act]'))close();
-      return;
-    }
-    if(anchor.hasAttribute('download')||anchor.target)return;
-    const [kind,id]=anchor.hash.slice(1).split('?')[0].split('/');
-    if(!Object.hasOwn(specs,kind)||!id)return;
-    if(anchor.closest('#record-preview-dialog')){
-      anchor.href='#'+originForRecord(anchor,currentHash());
-      close(false);
-      return;
-    }
-    if((anchor.closest('main table')||anchor.hasAttribute('data-record-preview'))&&!anchor.hasAttribute('data-open-full')){
-      if(open(kind,id,anchor)){
-        event.preventDefault();
-        event.stopPropagation();
+  function close() {
+    if(!active())return;
+    const depth=history.state?.recordDrawer?.depth||0;
+    if(depth>0)history.go(-depth);
+    else commit(withoutDrawer(currentHash()),null,true);
+  }
+
+  function catalogBack() {
+    const saved=history.state?.recordDrawer;
+    if(saved?.depth>0&&saved?.trail.length)history.back();
+    else if(saved?.trail.length)commit(saved.trail.at(-1),{depth:0,trail:saved.trail.slice(0,-1)},true);
+  }
+
+  function restoreOrigin() {
+    const selected=openingTrigger;
+    openingTrigger=null;
+    if(!selected)return;
+    const row=selected.anchor.isConnected&&selected.anchor.getClientRects().length?selected.anchor:
+      [...document.querySelectorAll('a[data-record-link]')].find(a=>a.getAttribute('href')===selected.href&&a.textContent.trim()===selected.label);
+    (row||get('main-content').querySelector('h1'))?.focus({preventScroll:true});
+  }
+
+  function moveToSection(record) {
+    if(!root.open)return;
+    const targetId=record.detail.has('stage')?'pipeline-step-detail':anchors[record.kind]?.[record.section];
+    const target=targetId&&root.querySelector('[id="'+targetId+'"]');
+    if(!target)return;
+    const region=root.querySelector('.record-preview-content');
+    region.scrollTop+=target.getBoundingClientRect().top-region.getBoundingClientRect().top-12;
+    const heading=target.querySelector('h2')||target;
+    heading.tabIndex=-1;
+    heading.focus({preventScroll:true});
+  }
+
+  function sync() {
+    rewriteLinks(get('main-content'));
+    rewriteLinks(get('assistant-panel'));
+    const record=active();
+    if(!record) {
+      if(root.open){
+        root.close();
+        root.innerHTML='';
+        renderedKey='';
+        document.body.removeAttribute('data-phone-record');
+        restoreOrigin();
       }
       return;
     }
-    const origin=originForRecord(anchor,currentHash());
-    if(origin!==anchor.hash.slice(1))anchor.href='#'+origin;
+    const key=legacyRoute(record);
+    const oldScroll=root.querySelector('.record-preview-content')?.scrollTop||0;
+    const same=renderedKey===key;
+    const info=recordContent(record);
+    const canGoBack=Boolean(history.state?.recordDrawer?.trail?.length);
+    const role=kinds[record.kind][0];
+    const expand=legacyRoute(record,currentHash());
+    root.innerHTML='<header class="record-preview-heading">'+
+      (canGoBack?'<button class="btn icon-only" type="button" data-record-back aria-label="Previous record">'+icon('ChevronLeft')+'</button>':'')+
+      '<div class="p7-record-identity"><div class="record-preview-reference">'+esc(role+' · '+(info?.reference||record.id))+
+      '</div><h2 id="record-preview-title" tabindex="-1">'+esc(info?.title||'Record unavailable')+'</h2>'+
+      (info?.subtitle?'<p>'+esc(info.subtitle)+'</p>':'')+'</div><div class="p7-record-tools">'+
+      (info?'<a class="btn icon-only" data-open-full href="#'+esc(expand)+'" aria-label="Expand record" title="Expand record">'+expandIcon+'</a>':'')+
+      '<button class="btn icon-only" type="button" data-record-close aria-label="Close record">'+icon('X')+'</button></div></header>'+
+      '<div class="record-preview-content">'+(info?.body||'<p>This record is unavailable. Close the panel to continue.</p>')+'</div>'+
+      (info?.actions?'<footer class="record-preview-actions" aria-label="Record actions">'+info.actions+'</footer>':'');
+    if(root.open&&openedOnPhone!==phone.matches)root.close();
+    if(!root.open) {
+      openedOnPhone=phone.matches;
+      if(openedOnPhone)root.showModal();
+      else root.show();
+    }
+    document.body.toggleAttribute('data-phone-record',phone.matches);
+    rewriteLinks(root);
+    annotateWorkspaceData(root);
+    if(same)root.querySelector('.record-preview-content').scrollTop=oldScroll;
+    renderedKey=key;
+    if(!same){
+      const sequence=++changeSequence;
+      requestAnimationFrame(()=>{
+        if(!root.open||sequence!==changeSequence)return;
+        root.querySelector('.record-preview-heading h2').focus({preventScroll:true});
+        moveToSection(record);
+      });
+    }
+    requestAnimationFrame(drawCharts);
+  }
+
+  function sameWorkspaceChange(previous) {
+    return (params.has('open')||split(location.hash)[1].has('open'))&&withoutDrawer(previous)===withoutDrawer(location.hash);
+  }
+
+  function canReject(c) {
+    if(c?.status!=='Needs review'||!assignedReviewerCanDecide(c))return false;
+    if(window.settlementReview.owns(c.id))return window.settlementReview.eligible(c);
+    return Boolean(window.genericCaseReview.owns(c)&&canReviewGenericCase(c));
+  }
+
+  function rejectDialog(id) {
+    const c=caseById(id);
+    if(!canReject(c))return;
+    showDialog('Reject case',kv([['Case',esc(c.id+' · '+c.name)],['Assigned team',esc(c.owner)]])+
+      '<form data-record-reject="'+esc(c.id)+'"><label class="pa-approval-field" for="record-rejection-reason"><span>Decision reason</span>'+
+      '<textarea id="record-rejection-reason" name="reason" minlength="10" maxlength="500" rows="3" required></textarea></label>'+
+      '<p class="pa-approval-error" role="alert"></p><div class="actions page-section"><button type="submit" class="btn danger">Confirm rejection</button>'+
+      btn('Cancel','close-dialog')+'</div></form>');
+    get('record-rejection-reason').focus();
+  }
+
+  function submitRejection(event) {
+    const form=event.target;
+    if(!form.matches('[data-record-reject]'))return;
+    event.preventDefault();
+    const c=caseById(form.dataset.recordReject), input=form.elements.reason;
+    const reason=input.value.trim();
+    if(!canReject(c))return;
+    if(reason.length<10||reason.length>500){
+      form.querySelector('[role="alert"]').textContent='Enter a reason between 10 and 500 characters.';
+      input.focus();
+      return;
+    }
+    const now=Date.now();
+    const previous=state.overrides[c.id];
+    const decisionKey=window.settlementReview.owns(c.id)?'settlementDecision':'genericDecision';
+    try{
+      const stored=JSON.parse(localStorage.getItem(stateKey)||'{}').overrides?.[c.id];
+      if((stored?.[decisionKey]?.changedAt||null)!==(previous?.[decisionKey]?.changedAt||null)||
+        (stored?.decision||null)!==(previous?.decision||null)){
+        form.querySelector('[role="alert"]').textContent='This case changed in another tab. Reload the case before retrying.';
+        return;
+      }
+    }catch{
+      form.querySelector('[role="alert"]').textContent='Could not check browser storage. Try again before recording the decision.';
+      return;
+    }
+    state.overrides[c.id]={...previous,status:'Resolved',decision:'Rejected',reviewer:presenterPerson().name,decisionReason:reason,
+      receipt:null,resolvedAt:now,verifiedOutcome:true,[decisionKey]:{stage:'rejected',changedAt:now}};
+    audit('Case rejected',c.id,'Rejected by the assigned reviewer. '+reason);
+    persist();
+    let saved;
+    try{saved=JSON.parse(localStorage.getItem(stateKey)||'{}').overrides?.[c.id];}catch{}
+    if(saved?.[decisionKey]?.changedAt!==now){
+      if(previous)state.overrides[c.id]=previous;
+      else delete state.overrides[c.id];
+      state.audit.shift();
+      toast('Could not save the decision. Check browser storage and retry.');
+      return;
+    }
+    get('detail-dialog').close();
+    go(caseReviewRoute(c.id));
+    toast('Case '+c.id+' rejected');
+  }
+
+  root.addEventListener('cancel',event=>{event.preventDefault();close();});
+  root.addEventListener('click',event=>{
+    if(event.target.closest('[data-record-close]'))close();
+    if(event.target.closest('[data-record-back]'))catalogBack();
+  });
+  root.addEventListener('change',event=>{
+    if(!event.target.matches('[data-pipeline-attempt]'))return;
+    const record=active();
+    if(!record||record.kind!=='case')return;
+    event.stopPropagation();
+    record.detail.set('run',event.target.value);
+    record.detail.delete('stage');
+    record.section='execution';
+    open(record,event.target);
+  });
+  document.addEventListener('keydown',event=>{
+    if(event.key!=='Escape'||!root.open||get('detail-dialog').open||phone.matches)return;
+    event.preventDefault();
+    event.stopPropagation();
+    close();
   },true);
-  window.recordPreview={close};
+  document.addEventListener('click',event=>{
+    if(event.button!==0||event.altKey||event.ctrlKey||event.metaKey||event.shiftKey||event.defaultPrevented)return;
+    const button=event.target.closest('[data-act="reject-record-open"]');
+    if(button){event.stopPropagation();rejectDialog(button.dataset.arg);return;}
+    const anchor=event.target.closest('a[href^="#"]');
+    if(!anchor||anchor.hasAttribute('data-open-full')||anchor.hasAttribute('download')||anchor.target)return;
+    const original=anchor.dataset.recordLink||anchor.hash.slice(1), record=parse(original);
+    if(!record)return;
+    if(!root.contains(anchor)&&!split(original)[1].has('open')&&tab===record.kind&&sub===record.id)return;
+    event.preventDefault();
+    event.stopPropagation();
+    if(get('detail-dialog').open)get('detail-dialog').close();
+    open(record,anchor);
+  },true);
+  document.addEventListener('submit',submitRejection,true);
+  phone.addEventListener('change',sync);
+
+  window.recordPreview={sync,sameWorkspaceChange,follow,href,close,exists,fullPage,canReject,rewriteLinks};
 })();

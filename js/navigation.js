@@ -12,7 +12,7 @@ const primaryNav = [
  ['governance','Governance','ShieldCheck','governance','Control'],
  ['infra','Model Infrastructure','Cpu','infra','Control']
 ];
-const entityRoute={case:'cases',run:'runs',agent:'marketplace',function:'functions',connector:'integrations'};
+const entityRoute={case:'cases',run:'runs',agent:'marketplace',function:'functions',connector:'integrations',risk:'governance',audit:'governance',incident:'governance'};
 const homeWorkspace=name=>entityRoute[name]||name;
 const navLabel=name=>primaryNav.find(([id])=>id===homeWorkspace(name))?.[1];
 
@@ -22,11 +22,11 @@ function sidebarLinks(active){
   .map(([id,label,ico,target])=>'<a href="#'+target+'" class="nav-item '+(id===active?'active':'')+'" '+
    (id===active?'aria-current="page"':'')+'>'+icon(ico)+'<span>'+label+'</span></a>').join('')+'</div>').join('');
 }
-const functionSectionNames={outcomes:'Business performance',performance:'Agents & deployments',queue:'Cases & decisions',dependencies:'Systems & access',controls:'Controls & evidence'};
+const functionSectionNames={outcomes:'Business performance',performance:'Agents & deployments',queue:'Cases & decisions',dependencies:'Systems & access',spend:'Spend',controls:'Controls & evidence'};
 const caseSectionNames={case:'Case overview',evidence:'Evidence & records',execution:'Runs',approvals:'Approvals',history:'Activity'};
 const runSectionNames={trace:'Trace',io:'Inputs & outputs',cost:'Cost & versions'};
 const governanceNames={trust:'Agent Trust Registry',grants:'Customer consent',policies:'Policies & approvals',evaluations:'Evaluations',regulatory:'Regulatory reporting',incidents:'Fraud & risk',audit:'Audit'};
-const usageNames={usage:'Spend',budget:'Budget',workflows:'Workflow usage',outcomes:'Operating outcomes',history:'Tracked runs',records:'Meter records',allocation:'Spend breakdown',exceptions:'Exceptions',quality:'Quality'};
+const usageNames={value:'Value',spend:'Spend',usage:'Spend',budget:'Budget',workflows:'Workflow usage',outcomes:'Operating outcomes',history:'Tracked runs',records:'Meter records',allocation:'Spend breakdown',exceptions:'Exceptions',quality:'Quality'};
 const integrationNames={health:'Systems & health',systems:'Systems & health',deliveries:'Delivery failures',mcp:'Bank MCP tools',channels:'Channels & providers',providers:'Channels & providers',lab:'Customer Journey Lab'};
 function routeCrumbs(){
  const group=homeWorkspace(tab), main=primaryNav.find(([id])=>id===group);
@@ -49,8 +49,13 @@ function routeCrumbs(){
  if(tab==='marketplace'){if(sub==='distribution')add('Where agents are available');else add(branch(sub)?.short);}
  if(tab==='integrations'||tab==='connector'){add('Bank Integrations & MCP','integrations');if(tab==='connector')add(connector(sub)?.name);else add(integrationNames[sub]);}
  if(tab==='governance')add(governanceNames[sub]||governanceNames.trust);
+ if(['risk','audit','incident'].includes(tab)){
+  add(tab==='audit'?'Audit':'Fraud & risk','governance/'+(tab==='audit'?'audit':'incidents'));
+  add(sub);
+ }
  if(tab==='infra')add(['models','registry'].includes(sub)?'Model registry':'Model operations');
- if(tab==='operations')add(usageNames[sub]||usageNames.usage);
+ if(tab==='operations')add(usageNames[sub]||(sub?'Spend':'Value'));
+ if(tab==='cases'&&sub==='insights')add('Insights');
  return items;
 }
 function runQueueTitle(view){
@@ -65,7 +70,7 @@ function readableRoute(source){
  if(name==='connector'&&id)return connector(id)?.name||'Bank Integrations & MCP';
  if(name==='runs'&&id!=='all')return runQueueTitle(id);
  if(name==='cases'&&id){
-  return ({mine:'Assigned to me',due:'Due in 24 hours',approvals:'Awaiting approval',overdue:'Past deadline',blocked:'Blocked',all:'All cases'})[id]||'Cases & Approvals';
+  return ({mine:'Assigned to me',due:'Due in 24 hours',approvals:'Awaiting approval',overdue:'Past deadline',blocked:'Blocked',all:'All cases',insights:'Insights'})[id]||'Cases & Approvals';
  }
  return navLabel(name)||(name==='more'?'More':'');
 }
@@ -75,7 +80,7 @@ function safeOrigin(source){
  const [path,query]=source.split('?');
  if(!readableRoute(path))return '';
  const clean=new URLSearchParams(query||'');
- clean.delete('returnTo');
+ for(const key of ['returnTo','open','recordSection','recordRun','recordStage'])clean.delete(key);
  return path+(clean.size?'?'+clean.toString():'');
 }
 function recordOrigin(){
@@ -125,6 +130,7 @@ function screenHeadingForRoute(){
 }
 function recordRouteExists(){
  const checks={case:()=>Boolean(caseById(sub)),run:()=>allRuns().some(item=>item.id===sub),function:()=>Boolean(branch(sub)),agent:()=>Boolean(agent(sub)),connector:()=>Boolean(connector(sub))};
+ if(['risk','audit','incident'].includes(tab))return window.recordPreview?.exists(tab,sub);
  return !checks[tab]||checks[tab]();
 }
 function pageNotFound(){return '<section class="plain-workspace-head"><h1>Page not found</h1><p>Open Control Tower to continue.</p>'+actionLink('Open Control Tower','overview','primary')+'</section>';}

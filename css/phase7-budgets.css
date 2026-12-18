@@ -1,0 +1,49 @@
+.p7-budget {align-self:stretch;min-width:0}
+.p7-budget-head,.p7-budget-toolbar {display:flex;align-items:flex-start;justify-content:space-between;gap:14px;flex-wrap:wrap;margin-bottom:16px}
+.p7-budget-head h2 {font-size:18px;margin:0 0 4px}
+.p7-budget-head p,.p7-budget>p {color:var(--muted);font-size:13px;margin:0}
+.p7-budget-sample {display:inline-flex;align-items:center;border:1px solid #c9d7e5;background:#f6f9fc;color:#45566f;padding:4px 7px;border-radius:5px;font-size:11px;font-weight:700;white-space:nowrap}
+.p7-budget-grid {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.p7-budget-card {min-width:0;padding:14px;display:grid;align-content:start;gap:13px;border:1px solid #dfe7ef;border-radius:12px;background:#fff;--budget-tone:#15785b;--budget-ink:#145641;--budget-tint:#ecf8f2}
+.p7-budget-card[data-tone="warning"] {--budget-tone:#b77513;--budget-ink:#81440a;--budget-tint:#fff5df}
+.p7-budget-card[data-tone="breach"] {--budget-tone:#b43b35;--budget-ink:#8c241e;--budget-tint:#fff0eb;border-color:#f0c7bd}
+.p7-budget-card header,.p7-budget-card footer {display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.p7-budget-card h3 {font-size:14px;margin:0;overflow-wrap:anywhere}
+.p7-budget-state {padding:4px 6px;border-radius:5px;font-size:10px;font-weight:750;color:var(--budget-ink);background:var(--budget-tint)}
+.p7-budget-amount {display:flex;flex-wrap:wrap;align-items:baseline;gap:6px;font-variant-numeric:tabular-nums}
+.p7-budget-amount b {font-size:20px;letter-spacing:-.03em}
+.p7-budget-amount span,.p7-budget-card footer>span,.p7-budget-card dt {color:var(--muted);font-size:12px}
+.p7-budget-card progress,.p7-chargeback-chart progress {width:100%;height:8px;border:0;border-radius:6px;background:#eaf0f6;color:var(--budget-tone,#256eb3);accent-color:var(--budget-tone,#256eb3);overflow:hidden}
+.p7-budget-card progress::-webkit-progress-bar,.p7-chargeback-chart progress::-webkit-progress-bar {background:#eaf0f6}
+.p7-budget-card progress::-webkit-progress-value,.p7-chargeback-chart progress::-webkit-progress-value {background:var(--budget-tone,#256eb3);border-radius:6px}
+.p7-budget-card progress::-moz-progress-bar,.p7-chargeback-chart progress::-moz-progress-bar {background:var(--budget-tone,#256eb3)}
+.p7-budget-card dl {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;margin:0}
+.p7-budget-card dd {margin:3px 0 0;font-size:12px;font-weight:650;overflow-wrap:anywhere}
+.p7-budget-card footer {border-top:1px solid #eaf0f6;padding-top:9px}
+.p7-budget-card footer a {font-size:12px}
+.p7-budget-card footer .btn {min-height:34px;padding:5px 9px}
+.p7-budget-toolbar .aop-field {font-size:12px;min-width:0;max-width:100%}
+.p7-budget-toolbar select {max-width:100%}
+.p7-chargeback-total {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-bottom:16px}
+.p7-chargeback-total>div {min-width:0;display:grid;gap:4px;border-radius:9px;background:#eef4fc;padding:12px;color:var(--navy)}
+.p7-chargeback-total strong {font-size:clamp(14px,1.6vw,22px);overflow-wrap:anywhere}
+.p7-chargeback-chart {display:grid;gap:9px;margin:0 0 16px}
+.p7-chargeback-chart>div {min-width:0;display:grid;align-items:center;grid-template-columns:minmax(9rem,1fr) minmax(40px,2fr) minmax(7rem,auto);gap:10px;font-size:12px}
+.p7-chargeback-chart b {text-align:right;font-variant-numeric:tabular-nums}
+.p7-cost-watch {border-top:3px solid #ba6717}
+.p7-cost-watch-body {display:grid;grid-template-columns:minmax(0,1fr) minmax(160px,1fr);gap:22px;align-items:end}
+.p7-cost-watch-body strong {font-size:22px}
+.p7-cost-watch-body p {line-height:1.5;margin:6px 0;font-size:13px;color:var(--muted)}
+.p7-budget-bars {display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:6px;height:94px;padding:0 6px}
+.p7-budget-bars>div {min-width:0;position:relative;display:flex;align-items:center;justify-content:end;flex-direction:column}
+.p7-budget-bars span {display:block;position:absolute;bottom:18px;left:15%;width:70%;height:calc(var(--bar) * .78);border-radius:4px 4px 0 0;background:#75a9d3}
+.p7-budget-bars>div:last-child span {background:#bb6119}
+.p7-budget-bars small {font-size:10px;color:var(--muted)}
+@media (max-width:1150px) {.p7-budget-grid {grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:767px) {
+  .p7-budget-grid,.p7-cost-watch-body {grid-template-columns:minmax(0,1fr)}
+  .p7-budget-card footer .btn {min-height:44px}
+  .p7-chargeback-chart>div {grid-template-columns:minmax(6rem,1fr) minmax(32px,1fr) auto;gap:7px;font-size:11px}
+  .p7-chargeback-total>div {padding:9px 7px}
+  .p7-chargeback-total small {font-size:11px}
+}

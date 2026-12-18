@@ -22,7 +22,7 @@
     ['trust','Agent Trust Registry'], ['policies','Policies & approvals'], ['evaluations','Evaluations'],
     ['regulatory','Regulatory reporting'], ['grants','Customer consent'], ['incidents','Fraud & risk'], ['audit','Audit']
   ];
-  const modelTabs = [['overview','Model operations'], ['models','Model registry']];
+  const modelTabs = [['overview','Model operations'], ['models','Model registry'], ['routing','Routing & limits'], ['guardrails','Guardrails']];
 
   const providerEntries = [
     ['Pine Labs Online (Plural)','Documented interface','Payment, refund and settlement records for eligible merchants.','Confirm the bank’s acquiring role, merchant portfolio and settlement file entitlements.'],
@@ -158,7 +158,8 @@
   }
   function integrationSummary(ctx) {
     const systems = records(ctx);
-    const activeFailures = deliveryRecords(ctx).filter(item=>!['Acknowledged','Recovered'].includes(item.status));
+    const activeFailures = deliveryRecords(ctx).filter(item=>!['Acknowledged','Recovered'].includes(item.status)&&
+      (ctx.state.phase7Platform?.recovery?.[item.id]?.length||0)<3);
     return '<div class="pv-control-summary p5-integration-summary" aria-label="Bank connection summary">'+
       [['Healthy connections',systems.filter(c=>good(c.health)).length,'systems?systemStatus=healthy&amp;systemGroup=all'],
        ['Pending bank access',systems.filter(c=>!good(c.health)&&!risk(c.health)).length,'systems?systemStatus=pending&amp;systemGroup=all'],
@@ -269,13 +270,15 @@
   function integrationNavigation(ctx) {
     const headings = {deliveries:'deliveries',mcp:'mcp',lab:'lab',channels:'channels',providers:'channels'};
     const selected = ctx.tab==='connector'?'systems':headings[ctx.sub] || 'systems';
-    return '<div class="p5-platform-navigation">'+integrationSummary(ctx)+
+    return '<div class="p5-platform-navigation">'+(selected==='systems'&&window.phase7Platform?'':integrationSummary(ctx))+
       tabBar(ctx,'integrations',integrationTabs,selected,'Bank Integrations & MCP pages')+'</div>';
   }
 
   function integrations(ctx) {
-    const screens = {deliveries,mcp,channels,providers:channels};
-    const body = screens[ctx.sub]?.(ctx) || systems(ctx);
+    const next=window.phase7Platform;
+    const screens=next?{deliveries:next.deliveries,mcp:next.mcp,channels:next.channels,providers:next.channels}:
+      {deliveries,mcp,channels,providers:channels};
+    const body=(screens[ctx.sub]||(next?.systems || systems))(ctx);
     return '<div class="pv-stack">'+integrationNavigation(ctx)+body+'</div>';
   }
   const demoGrant = {id:'GRANT-SAMPLE', subject:'Verified customer', client:'External assistant', resource:'Dispute case', scope:'Single case · read', status:'Active', at:'2026-12-17T04:26:00Z'};
@@ -351,15 +354,16 @@
       (due?stat('Next open reporting item',formatDate(due.due)+' IST','governance/regulatory?obligation='+due.id):'')+'</div>';
   }
   function trust(ctx) {
-    return window.trustRegistryView(ctx)+
-      workflowRegistry(ctx)+
+    return (window.phase7Platform?.inventory(ctx)||workflowRegistry(ctx))+
+      window.trustRegistryView(ctx)+
       '<nav class="pv-context-links" aria-label="Trust resources">'+ctx.link('Customer consent','governance/grants')+
       ctx.link('Bank MCP tools','integrations/mcp')+'</nav>';
   }
   function grants(ctx) {
     const ref = ctx.params?.get('grant');
     const grants = grantRows(ctx).filter(grant=>!ref||String(grant.id)===ref);
-    return ctx.section('Customer consent register',ctx.table(['Grant','Subject','Assistant','Permitted resource','Status',''],grants.map(g=>[
+    return (window.phase7Platform?.processing(ctx)||'')+
+      ctx.section('Customer consent register',ctx.table(['Grant','Subject','Assistant','Permitted resource','Status',''],grants.map(g=>[
       '<strong>'+ctx.esc(grantReference(g.id) || 'Customer grant')+'</strong>', ctx.esc(g.subject || 'Verified customer'),ctx.esc(g.client || 'External assistant'),
       ctx.esc(g.resource || g.scope || 'One customer record'),stateLabel(ctx,g.status || 'Active'),
       ctx.btn('Review scope','platform-grant',String(g.id || demoGrant.id))
@@ -382,7 +386,9 @@
       const [name,record,result,status] = evaluations[index];
       return {agentId,name,record,result,status,index};
     }),
-    ...builderEvaluations(ctx)
+    ...builderEvaluations(ctx),
+    ...(window.phase6Autonomy?.evaluations()||[]).map(record=>({...record,
+      name:record.agentName,sample:true,record:record.record.replace(/^Sample · /,''),result:record.result||record.detail||record.status}))
   ];
   function evaluationForAgent(id, ctx = context()) {
     const latest = allEvaluations(ctx).filter(record=>record.agentId===id).at(-1);
@@ -391,10 +397,11 @@
   function evaluationList(ctx) {
     const selected = ctx.params.get('agent');
     const rows = allEvaluations(ctx).filter(item=>!selected||item.agentId===selected);
-    return ctx.section('Workflow evaluations',rows.length?
+    return (window.phase7Platform?.redTeam(ctx)||'')+ctx.section('Workflow evaluations',rows.length?
       ctx.table(['Workflow','Evaluation set','Result','Disposition',''],rows.map(item=>[
         item.agentId?ctx.link(ctx.esc(item.name),item.draftRoute||('agent/'+item.agentId)):'<strong>'+ctx.esc(item.name)+'</strong>',
-        ctx.esc(item.record),ctx.esc(item.result),stateLabel(ctx,item.status),
+        ctx.esc(item.record)+(item.sample||item.detail?'<br>'+window.phase6Insights.sampleTag('Sample evaluation evidence.'):''),
+        ctx.esc(item.result),stateLabel(ctx,item.status),
         item.index!==undefined?ctx.btn('Open report','evaluation-review',String(item.index)):
           ctx.link('Open validation',item.draftRoute||('agent/'+item.agentId+'/performance'))
       ])):plain(ctx,'No evaluations are recorded for this workflow.'),
@@ -490,13 +497,16 @@
     const entities = workflowAgents(ctx);
     const reviews = entities.filter(item=>!selected||item.id===selected).map(item=>[item,forAgent(item,ctx)]);
     return ctx.section('Workflow agent register',
-      reviews.length?ctx.table(['Agent','Register state','Risk score','Reason','Latest evaluation'],
-        reviews.map(([item,review])=>[
+      reviews.length?ctx.table(['Agent','Register state','Level','Limit','Risk score','Reason','Latest evaluation'],
+        reviews.map(([item,review])=>{
+          const scope=window.phase6Autonomy.levelInfo(item.id);
+          return [
           registry.has(item.id)?ctx.link(ctx.esc(item.name),'agent/'+item.id)+'<br><small>Built by your bank</small>':
             ctx.link(ctx.esc(item.name),'agent/'+item.id),
-          ctx.esc(review.trustStatus),riskBadge(ctx,review),ctx.esc(review.reason),
+          ctx.esc(review.trustStatus),scope?.level?ctx.esc(scope.name):'Unavailable',
+          scope?.limitText?ctx.esc(scope.limitText):'None',riskBadge(ctx,review),ctx.esc(review.reason),
           review.evaluation?ctx.link(ctx.esc(review.evaluation.result),review.evaluation.href):'No evaluation recorded'
-        ])):plain(ctx,'No workflow agent matches this reference.'),
+        ];})):plain(ctx,'No workflow agent matches this reference.'),
       'Risk scores also appear in Fraud & risk.',
       selected?ctx.link('All workflows','governance/trust'):titleJump(ctx,'Open Fraud & risk','governance/incidents'));
   }
@@ -512,18 +522,19 @@
     const selected = ctx.params.get('riskStatus')==='open';
     const alerts = riskAlerts(ctx).filter(item=>!selected||item.status!=='Closed');
     const incidents = incidentRecords(ctx).filter(item=>!selected||item.status!=='Resolved');
-    const window = reportingWindow(ctx.params);
+    const period = reportingWindow(ctx.params);
     const breaches = policyStops.map(record=>[record,ctx.cases.find(c=>c.id===record.caseId)])
-      .filter(([,bankCase])=>bankCase&&inReportingWindow(bankCase.at,window));
+      .filter(([,bankCase])=>bankCase&&inReportingWindow(bankCase.at,period));
     const profiles = workflowAgents(ctx).map(entity=>[entity,forAgent(entity,ctx)]).sort((a,b)=>b[1].score-a[1].score);
-    return '<div class="pf5-risk-summary">'+metrics(ctx,[
+    return (window.phase7Operations?.incidentCards(period)||'')+
+      '<div class="pf5-risk-summary">'+metrics(ctx,[
       ['Open fraud alerts',count.format(alerts.filter(item=>item.status!=='Closed').length),'Alerts linked to bank cases','Fingerprint','governance/incidents?riskStatus=open'],
       ['Policy breaches stopped',count.format(breaches.length),'Blocked before execution','ShieldCheck'],
       ['Open incidents',count.format(incidents.filter(item=>item.status!=='Resolved').length),'Items owned by bank teams','TriangleAlert','governance/incidents?riskStatus=open']
     ])+'</div>'+
       ctx.section('Fraud alerts raised by agents',alerts.length?
         ctx.table(['Alert','Severity','Agent','Case','Status','Owner'],alerts.map(item=>[
-          '<strong>'+ctx.esc(item.title)+'</strong><br><small>'+ctx.esc(item.id)+'</small>',
+          ctx.link(ctx.esc(item.title),'governance/incidents?open=risk:'+encodeURIComponent(item.id))+'<br><small>'+ctx.esc(item.id)+'</small>',
           tone(ctx,item.severity,item.severity==='High'?'red':'amber'),riskAgent(ctx,item.agentId),
           ctx.link(ctx.esc(item.caseId),'case/'+item.caseId),stateLabel(ctx,item.status),ctx.esc(item.owner)
         ])):plain(ctx,'No alerts in this reporting period.'),
@@ -531,7 +542,7 @@
         selected?ctx.link('All records','governance/incidents'):ctx.link('Open alerts','governance/incidents?riskStatus=open'))+
       ctx.section('Incidents',incidents.length?
         ctx.table(['Incident','Owner','Status','Opened (IST)','RBI reporting deadline','Case'],incidents.map(item=>[
-          '<strong>'+ctx.esc(item.title)+'</strong><br><small>'+ctx.esc(item.id)+'</small>',ctx.esc(item.owner),
+          ctx.link(ctx.esc(item.title),'governance/incidents?open=risk:'+encodeURIComponent(item.id))+'<br><small>'+ctx.esc(item.id)+'</small>',ctx.esc(item.owner),
           stateLabel(ctx,item.status),ctx.esc(formatDate(item.at)),
           item.obligation?ctx.link(ctx.esc(formatDate(item.obligation.due)+' IST'),'governance/regulatory?obligation='+item.obligation.id):'None recorded',
           ctx.link(ctx.esc(item.caseId),'case/'+item.caseId)
@@ -539,7 +550,7 @@
         'Open the reporting calendar for the evidence required to submit.',ctx.link('Reporting calendar','governance/regulatory'))+
       (selected?'':ctx.section('Policy breaches stopped',breaches.length?
         ctx.table(['Reference','Agent','Rule','Attempted action','What happened next','Case'],breaches.map(([record,bankCase])=>[
-          ctx.esc(record.id),riskAgent(ctx,bankCase.agent),ctx.esc(record.rule),ctx.esc(record.attempt),ctx.esc(record.next),
+          ctx.link(ctx.esc(record.id),'governance/incidents?open=risk:'+encodeURIComponent(record.id)),riskAgent(ctx,bankCase.agent),ctx.esc(record.rule),ctx.esc(record.attempt),ctx.esc(record.next),
           ctx.link(ctx.esc(record.caseId),'case/'+record.caseId)
         ])):plain(ctx,'No stopped actions in this reporting period.'),
         'Sample actions held at the bank policy check.')+
@@ -595,6 +606,52 @@
     return entry.assistant ? 'governance/trust?assistant='+encodeURIComponent(entry.assistant) : '';
   }
 
+  function auditId(entry) {
+    const key=[entry.id,auditTime(entry),auditAction(entry),entry.actor,entry.target||entry.ref,auditDetail(entry)].join('|');
+    const hash=Array.from(key).reduce((result,letter)=>Math.imul(result^letter.charCodeAt(0),16777619),2166136261)>>>0;
+    return 'EVT-'+hash.toString(36).toUpperCase();
+  }
+
+  function recordFields(ctx,rows,links='') {
+    return modalSection(ctx,rows)+(links?'<div class="pv-actions">'+links+'</div>':'');
+  }
+
+  function auditRecord(ctx,id) {
+    const entry=auditRows(ctx,{start:0,end:Infinity}).find(item=>auditId(item)===id);
+    if(!entry)return null;
+    const path=auditRoute(ctx,entry);
+    const subtitle=entry.source||'Workspace activity';
+    const body=recordFields(ctx,[
+      ['Reference',id],['Observed (IST)',formatDate(auditTime(entry))],['Actor or team',entry.actor||'Actor unavailable'],
+      ['Role',entry.role||'Bank team'],['Record',entry.target||entry.ref||'Workspace'],
+      ['Case',entry.caseId||'None recorded'],['Evidence',auditDetail(entry)],['Reason',entry.reason||'None recorded'],
+      ['Source',subtitle]
+    ], (path?ctx.link('Inspect linked record',path):'')+(entry.caseId?ctx.link('Inspect bank case','case/'+entry.caseId):''));
+    return {title:auditAction(entry),subtitle,reference:id,body};
+  }
+
+  function riskRecord(ctx,id) {
+    const incident = window.phase7Operations?.incidentDetail?.(id);
+    if(incident)return incident;
+    const alert=riskAlerts(ctx,false).find(item=>item.id===id);
+    const incidentRecord=incidentRecords(ctx).find(item=>item.id===id);
+    const stop=policyStops.find(item=>item.id===id);
+    const item=alert||incidentRecord||stop;
+    if(!item)return null;
+    const bankCase=ctx.cases.find(c=>c.id===item.caseId);
+    const rows=[
+      ['Reference',id],['Observed (IST)',formatDate(item.at||bankCase?.at)],['Case',item.caseId],
+      ['Owner',item.owner||bankCase?.owner],['Status',item.status||'Stopped'],
+      ...(item.severity?[['Severity',item.severity]]:[]),
+      ...(item.rule?[['Rule',item.rule],['Attempted action',item.attempt],['Next step',item.next]]:[]),
+      ...(item.obligation?[['Reporting deadline (IST)',formatDate(item.obligation.due)]]:[]),
+      ['Evidence provenance','Sample bank risk record']
+    ];
+    const links=ctx.link('Inspect bank case','case/'+item.caseId)+riskAgent(ctx,item.agentId||bankCase?.agent)+
+      (item.obligation?ctx.link('Reporting calendar','governance/regulatory?obligation='+item.obligation.id):'');
+    return {title:item.title||item.rule,subtitle:'Bank risk evidence',reference:id,body:recordFields(ctx,rows,links)};
+  }
+
   function auditTable(ctx) {
     const entries = auditRows(ctx), filtered = auditFilter(ctx,entries), limit = 25;
     const caseId = ctx.params.get('auditCase');
@@ -610,7 +667,7 @@
     page = Math.min(Math.max(page,0),Math.max(0,Math.ceil(filtered.length/limit)-1));
     const rows = filtered.slice(page*limit,(page+1)*limit).map(e=>{
       const reference = e.target || e.ref || 'Workspace', route = auditRoute(ctx,e);
-      return [ctx.esc(formatDate(auditTime(e))),'<strong>'+ctx.esc(auditAction(e))+'</strong>',
+      return [ctx.esc(formatDate(auditTime(e))),ctx.link(ctx.esc(auditAction(e)),'governance/audit?open=audit:'+auditId(e)),
         ctx.esc(e.actor || 'Actor unavailable')+(e.role?'<br><small>'+ctx.esc(e.role)+'</small>':''),
         route?ctx.link(ctx.esc(reference),route):ctx.esc(reference),
         e.caseId?ctx.link(ctx.esc(e.caseId),'case/'+e.caseId):'·',
@@ -652,9 +709,9 @@
 
   function governance(ctx) {
     const screens = {overview:trust,trust,grants,policies:policyList,evaluations:evaluationList,
-      regulatory:regulatoryReporting,incidents,audit:auditTable};
+      regulatory:ctx=>regulatoryReporting(ctx)+(window.phase7Platform?.mapping(ctx)||''),incidents,audit:auditTable};
     const selected = !ctx.sub || ctx.sub==='overview' ? 'trust':ctx.sub;
-    return '<div class="pv-stack"><div class="p5-platform-navigation">'+governanceSummary(ctx)+
+    return '<div class="pv-stack"><div class="p5-platform-navigation">'+(selected==='trust'?governanceSummary(ctx):'')+
       tabBar(ctx,'governance',governanceTabs,selected,'Governance pages')+'</div>'+
       (screens[selected] || trust)(ctx)+'</div>';
   }
@@ -767,10 +824,15 @@
       return ctx.section('Usage &amp; Cost',plain(ctx,'The spend report and the monthly budget are in Usage & Cost.'),
         '',ctx.link('Open '+(ctx.sub==='budget'?'Budget':'Spend'),destination));
     }
-    const selected=ctx.sub==='models'?'models':'overview';
+    const screens={
+      overview:ctx=>modelOperations(ctx)+(window.phase7Platform?.modelOperations(ctx)||''),
+      models,routing:ctx=>window.phase7Platform?.routing(ctx)||modelOperations(ctx),
+      guardrails:ctx=>window.phase7Platform?.guardrails(ctx)||modelOperations(ctx)
+    };
+    const selected=Object.hasOwn(screens,ctx.sub)?ctx.sub:ctx.sub==='limits'?'routing':'overview';
     return '<div class="pv-stack"><div class="p5-platform-navigation">'+
       tabBar(ctx,'infra',modelTabs,selected,'Model Infrastructure pages')+'</div>'+
-      (selected==='models'?models(ctx):modelOperations(ctx))+'</div>';
+      screens[selected](ctx)+'</div>';
   }
 
   function modalSection(ctx, entries) {
@@ -794,6 +856,7 @@
     const result=!decision?'':allowed?tool.id==='complaint-draft'?'Draft created. Awaiting bank channel confirmation.':'Access granted. Returned the fields permitted for this record.':'Denied. '+decision.reason;
     if (result) {
       audit(ctx, allowed ? 'Tool access granted' : 'Tool access denied', tool.name, result);
+      window.phase7Platform?.recordToolTest(ctx,{tool:tool.id,mode,allowed,at:Date.now()});
     }
     return {
       title:tool.name,
@@ -919,7 +982,9 @@
   window.bankToolCatalogue = tools;
   window.regulatoryObligations = regulatoryObligations;
   window.platformViews = {integrations,governance,infra,governanceSummary,integrationNavigation,
-    integrationAttention,modelAttention,deliveryRecords,builderToolNotes};
+    integrationAttention,modelAttention,deliveryRecords,builderToolNotes,riskRecord,auditRecord};
+  window.phase7PlatformData = {connectorGroups,providerEntries,toolAgents,builderToolNotes,deliveryRecords,
+    modelRoutes,modelFailures,isModelFailure,evaluationForAgent,audit};
   window.phase5Risk = {forAgent, attention:riskAttention, alerts:riskAlerts, evaluationForAgent};
   window.platformActions = platformActions;
 

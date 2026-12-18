@@ -1,7 +1,10 @@
 'use strict';
 
+function isDedicatedPhase7Case(c){
+ return Boolean(window.phase7Operations?.ownsCase?.(c)||window.phase7Budgets?.ownsCase?.(c));
+}
 function canReviewGenericCase(c){
- return Boolean(c)&&!window.phase5Builder?.ownsCase(c)&&c.id!=='FBC-1042'&&c.id!==amlCaseId&&!c.workflowId&&assignedReviewerCanDecide(c);
+ return Boolean(c)&&!isDedicatedPhase7Case(c)&&!window.phase6Autonomy?.ownsCase(c)&&!window.phase5Builder?.ownsCase(c)&&c.id!=='FBC-1042'&&c.id!==amlCaseId&&!c.workflowId&&assignedReviewerCanDecide(c);
 }
 function recordGenericReturn(c,reason){return window.genericCaseReview.returnCase(c,reason);}
 
@@ -11,7 +14,7 @@ function recordGenericReturn(c,reason){return window.genericCaseReview.returnCas
  const validReason=value=>value.length>=10&&value.length<=500;
  const awaiting=c=>c?.genericDecision?.stage==='awaiting-receipt';
  const returned=c=>c?.status==='Open'&&(c?.genericDecision?.stage==='returned'||c?.decision==='Returned');
- const owns=c=>Boolean(c)&&!window.phase5Builder?.ownsCase(c)&&c.id!=='FBC-1042'&&c.id!==amlCaseId&&!c.workflowId;
+ const owns=c=>Boolean(c)&&!isDedicatedPhase7Case(c)&&!window.phase6Autonomy?.ownsCase(c)&&!window.phase5Builder?.ownsCase(c)&&c.id!=='FBC-1042'&&c.id!==amlCaseId&&!c.workflowId;
  let confirmation=null;
  const latestAttempts=c=>allRuns().filter(r=>r.caseId===c.id);
  const checkResults=(c,runs)=>[
@@ -136,7 +139,7 @@ function recordGenericReturn(c,reason){return window.genericCaseReview.returnCas
   return '';
  }
  function page(c){
-  const details=c.decision?kv([['Decision',badge(c.decision,c.decision==='Returned'?'warn':'good')],['Recorded by',esc(c.reviewer||'Bank reviewer')],
+  const details=c.decision?kv([['Decision',badge(c.decision,c.decision==='Rejected'?'bad':c.decision==='Returned'?'warn':'good')],['Recorded by',esc(c.reviewer||'Bank reviewer')],
    ...(c.decisionReason?[['Decision reason',esc(c.decisionReason)]]:[]),...(c.receipt?[['Bank receipt',esc(c.receipt)]]:[])]):empty('A bank decision has not been recorded.');
   return '<div class="ops-split pa-approval-page">'+section('Decision packet',packet(c)+'<div class="actions page-section">'+nextAction(c)+'</div>')+
    section('Decision and receipt',details,awaiting(c)?'Approval recorded. Bank receipt pending.':'',link('View activity →',caseScopedUrl('case/'+c.id+'/history')))+'</div>';

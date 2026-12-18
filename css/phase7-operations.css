@@ -1,0 +1,153 @@
+.p7o-sample {
+  display:inline-flex;
+  align-items:center;
+  padding:3px 7px;
+  border:1px solid #d4dfe9;
+  border-radius:6px;
+  background:#f3f7fb;
+  color:#43596f;
+  white-space:nowrap;
+  font-size:11px;
+  font-weight:700;
+}
+.p7o-control-banner {
+  display:grid;
+  gap:6px;
+  padding:8px 14px;
+  margin:0 0 16px;
+  background:#fff5e6;
+  border:1px solid #f3d7a6;
+  border-inline-start:4px solid #b96415;
+  border-radius:10px;
+  color:#763609;
+}
+.p7o-control-banner>div {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:10px 18px;
+  flex-wrap:wrap;
+}
+.p7o-control-banner>div+div {border-top:1px solid #f3d7a6;padding-top:6px}
+.p7o-control-banner p {margin:0;line-height:1.5}
+.p7o-control-banner a {color:inherit;font-weight:700}
+.p7o-control-banner .btn {color:inherit;border-color:#edc681;min-height:36px}
+.p7o-form {display:grid;gap:14px;min-width:0}
+.p7o-form>p {margin:0;color:var(--muted)}
+.p7o-form label,.p7o-compare-select label {display:grid;gap:5px;min-width:0;font-size:13px;font-weight:650}
+.p7o-form label[hidden] {display:none}
+.p7o-form input:not([type="checkbox"]),.p7o-form textarea,.p7o-form select,.p7o-compare-select select {
+  width:100%;
+  min-height:42px;
+  min-width:0;
+  max-width:100%;
+  padding:8px 10px;
+  color:var(--ink,#172a44);
+  background:#fff;
+  border:1px solid #cdd9e6;
+  border-radius:8px;
+  font:inherit;
+}
+.p7o-form textarea {resize:vertical;font-weight:400}
+.p7o-form [data-ops-error],.p7o-compare-select [data-ops-error] {color:#8b2b24;font-size:13px;line-height:1.4;margin:0}
+.p7o-form [data-ops-error]:empty,.p7o-compare-select [data-ops-error]:empty {display:none}
+.p7o-form fieldset {
+  display:grid;
+  gap:8px;
+  min-width:0;
+  margin:0;
+  padding:10px 12px;
+  border:1px solid #dce5ee;
+  border-radius:8px;
+}
+.p7o-form fieldset p {margin:0;color:var(--muted);font-size:13px}
+.p7o-form legend {padding:0 5px;font-size:13px;font-weight:700}
+.p7o-form label.p7o-checkbox {display:flex;align-items:center;gap:9px;font-weight:500;min-height:28px}
+.p7o-checkbox input {width:17px;height:17px;accent-color:var(--navy,#112f58);margin:0}
+.p7o-impact-box {min-width:0;padding:12px 14px;background:#f1f7fc;border:1px solid #dce8f4;border-radius:8px}
+.p7o-impact-box>p {margin:7px 0 0;color:var(--muted);font-size:13px}
+.p7o-counts {display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+.p7o-counts span {padding:4px 8px;background:#fff;border:1px solid #d9e6f4;border-radius:5px;font-size:12px}
+.p7o-version-workspace {width:100%;min-width:0}
+.p7o-compare-select {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;gap:12px;align-items:end;margin:14px 0 22px}
+.p7o-compare-select .btn {min-height:42px}
+.p7o-compare-select [data-ops-error] {grid-column:1/-1}
+.p7o-timeline {list-style:none;margin:18px 0 0 8px;padding:0 0 0 20px;border-inline-start:2px solid #d7e6f2}
+.p7o-timeline li {position:relative;padding-bottom:14px}
+.p7o-timeline li:last-child {padding-bottom:0}
+.p7o-timeline li:before {
+  position:absolute;
+  top:16px;
+  inset-inline-start:-25px;
+  width:8px;
+  height:8px;
+  border-radius:50%;
+  border:1px solid #fff;
+  background:#357db5;
+  content:"";
+}
+.p7o-timeline article,.p7o-incident-card {padding:12px 14px;border:1px solid #dce7f0;border-radius:10px;background:#f8fbfe;min-width:0}
+.p7o-timeline h3,.p7o-incident-card h3 {margin:0;font-size:15px;overflow-wrap:anywhere}
+.p7o-timeline .between,.p7o-incident-card .between {gap:8px;flex-wrap:wrap}
+.p7o-timeline p,.p7o-incident-card p {margin:6px 0;color:var(--muted);font-size:13px;line-height:1.5}
+.p7o-timeline details {margin:8px 0 0}
+.p7o-timeline summary {cursor:pointer;font-size:13px;font-weight:700}
+.p7o-timeline time {color:var(--muted);font-size:12px;white-space:nowrap}
+.p7o-version-diff {display:grid;grid-template-columns:minmax(86px,.75fr) minmax(0,1.1fr) minmax(0,1.1fr);gap:10px;padding:10px;border-bottom:1px solid #e3eaf0}
+.p7o-version-diff>* {overflow-wrap:anywhere;font-size:13px;line-height:1.45}
+.p7o-version-diff.changed {background:#f1f7fd}
+.p7o-diff-head {background:#e6f0f9;color:var(--navy,#112f58);border-radius:7px 7px 0 0}
+.p7o-incident-grid,.p7o-settings-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,235px),1fr));gap:12px}
+.p7o-incident-body {display:grid;gap:12px}
+.p7o-followups {display:grid;gap:8px;margin:0;padding:0;list-style:none}
+.p7o-followups li {display:grid;gap:4px;padding:10px 12px;background:#f0f6fb;border-radius:7px;font-size:13px}
+.p7o-followups small {color:var(--muted)}
+.p7o-bell {position:relative;min-width:42px;padding-inline:9px}
+.p7o-bell-count {
+  position:absolute;
+  top:0;
+  right:-5px;
+  min-width:18px;
+  height:18px;
+  padding-inline:3px;
+  display:grid;
+  place-items:center;
+  border-radius:9px;
+  background:#a13622;
+  color:#fff;
+  font-size:10px;
+  line-height:1;
+}
+.p7o-notices {display:grid;gap:12px}
+.p7o-notices p {margin:0;color:var(--muted)}
+.p7o-notices ol {display:grid;gap:8px;list-style:none;margin:0;padding:0}
+.p7o-notice {
+  display:grid;
+  gap:4px;
+  width:100%;
+  padding:10px 12px;
+  border:1px solid #dce7f0;
+  border-radius:8px;
+  background:#fff;
+  color:var(--ink,#172a44);
+  text-align:left;
+  cursor:pointer;
+  font:inherit;
+}
+.p7o-notice.unread {border-inline-start:3px solid #357db5;background:#f1f7fc}
+.p7o-notice:hover {background:#e8f1f9}
+.p7o-notice span,.p7o-notice small {color:var(--muted);font-size:12px}
+.p7o-time-fields {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.p7o-summary .between {align-items:flex-start;margin-bottom:12px}
+.p7o-summary h2 {margin:0}
+@media (max-width:680px) {
+  .p7o-control-banner {padding:8px 11px}
+  .p7o-control-banner .btn,.p7o-form input:not([type="checkbox"]),.p7o-form textarea,.p7o-form select,.p7o-compare-select select {min-height:44px}
+  .p7o-compare-select {gap:8px;grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+  .p7o-compare-select .btn {justify-self:start;min-height:44px}
+  .p7o-version-diff {grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:7px;padding:8px}
+  .p7o-version-diff>:first-child {grid-column:1/-1}
+  .p7o-timeline {padding-inline-start:13px}
+  .p7o-timeline li:before {inset-inline-start:-18px}
+  .p7o-bell {min-width:35px}
+}

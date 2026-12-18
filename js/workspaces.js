@@ -12,21 +12,18 @@
     corporate:{owner:'Procurement, people and corporate services',objective:'Follow up on supplier, staff, expense and records obligations.',outcome:'Corporate assurance cases completed',group:'Internal operations',cuts:'Supplier reviews, staff qualifications, expense coding and disposal controls',decision:'Verify independent approval on supplier or records actions. Hold records under legal retention.',evidence:'Supplier agreement, evidence expiry, expense approval or legal hold',primary:'a45'}
   };
 
-  const running=a=>['Active','Live'].includes(deployment(a.id));
+  const running=a=>deployment(a.id)==='Live';
   const caseLink=c=>link(esc(c.name),'case/'+c.id);
   const agentLink=a=>link(esc(a.name),'agent/'+a.id);
   const queue=(cohort,scope={})=>scopedUrl('cases/all',{...scope,cohort});
   const allocation=scope=>Object.keys(scope).length?scopedUrl('operations/allocation',scope):'operations/allocation';
-  const spendValue=paise=>paise===null?'Unavailable':rupee(paise/100);
   function spendSummary(scope={},period=reportingWindow()){
     const meter=window.aiOpsData;
     return meter.summarize(meter.filterRecords(meter.entries(state),{...scope,...period}));
   }
   function caseTime(rows){
     if(!rows.length)return 'Unavailable';
-    const hours=rows.map(c=>(verifiedResolution(c)-c.at)/3600000).sort((a,b)=>a-b);
-    const middle=Math.floor(hours.length/2);
-    const median=hours.length%2?hours[middle]:(hours[middle-1]+hours[middle])/2;
+    const median=window.phase6Value.medianCaseHours(rows);
     return median>=24?(median/24).toFixed(1)+' d':median.toFixed(1)+' h';
   }
   const unitHours=minutes=>number(Math.round(minutes/6)/10)+' h';
@@ -47,17 +44,11 @@
   function trends(cohorts,period){
     const key=trendMeasures.some(([id])=>id===params.get('trend'))?params.get('trend'):'spend';
     const [,label]=trendMeasures.find(([id])=>id===key);
-    const rows=reportBuckets(period).map(bucket=>{
+    const rows=key==='hours'?window.phase6Value.weeklyHours(period):reportBuckets(period).map(bucket=>{
       const cases=cohorts.concluded.filter(c=>inReportingWindow(verifiedResolution(c),bucket));
       if(key==='concluded')return {...bucket,value:cases.length,display:number(cases.length),target:queue('concluded',{bucket:bucket.key})};
-      if(key==='hours'){
-        const effort=effortSummary(cases);
-        return {...bucket,value:effort.minutes===null?null:effort.minutes/60,
-          display:effort.minutes===null?'Unavailable':unitHours(effort.minutes)+' · '+effort.covered+' of '+cases.length+' cases',
-          target:queue('hours',{bucket:bucket.key})};
-      }
       const summary=spendSummary({},bucket);
-      return {...bucket,value:summary.spendPaise===null?null:summary.spendPaise/100,display:spendValue(summary.spendPaise),
+      return {...bucket,value:summary.spendPaise===null?null:summary.spendPaise/100,display:summary.spendPaise===null?'Unavailable':rupee(summary.spendPaise/100),
         target:scopedUrl('operations/records',{bucket:bucket.key})};
     });
     const nav='<nav class="tabs report-trends" aria-label="Trend measure">'+trendMeasures.map(([id,name])=>
@@ -66,18 +57,18 @@
     const copy={
       spend:'Model, tools and compute charges from the metering ledger.',
       concluded:'Unique cases grouped by the date their verified disposition was recorded.',
-      hours:'Approved baseline minutes less recorded human review and rework minutes, across eligible cases.'
+      hours:'Sample weekly staff hours from metered workflow outcomes and the bank’s value assumptions.'
     };
     const sources={
       spend:actionLink('Open spend allocation','operations/allocation'),
       concluded:actionLink('View concluded cases',queue('concluded')),
-      hours:actionLink('Inspect case coverage',queue('hours'))
+      hours:actionLink('Open Value','operations/value')
     };
     const available=rows.some(row=>row.value!==null);
     const chart=available?plot([{name:label,values:rows.map(row=>row.value)}],rows.map(row=>row.label),190,false):
-      empty(key==='hours'?'No validated handling-time baseline and recorded human time are available for the same cases.':'No priced meter records in this period.');
+      empty(key==='hours'?'No outcomes with value assumptions in this period.':'No priced meter records in this period.');
     const detail='<details class="report-data"><summary>View trend data</summary>'+table(['Period',label,'Source'],rows.map(row=>[
-      esc(row.label),esc(row.display),link(key==='spend'?'Open Usage &amp; Cost':'Cases',row.target)
+      esc(row.label),esc(key==='hours'?row.display.replace(/ · Sample$/,''):row.display)+(key==='hours'&&row.value!==null?' '+window.phase6Insights.sampleTag('Based on the bank’s value assumptions.'):'') ,link(key==='spend'?'Open Usage &amp; Cost':key==='hours'?'Open Value':'Cases',row.target||(key==='hours'?'operations/value':'overview'))
     ]))+'</details>';
     return section('Operating trends',nav+'<p class="reporting-note">'+copy[key]+'</p>'+chart+detail,'',sources[key]);
   }
@@ -97,7 +88,7 @@
        link(number(cohorts.concluded.length),queue('concluded',scope)),
        link(pct(cohorts.onTime.length,cohorts.deadlines.length),queue('deadline',scope)),
        link(caseTime(cohorts.concluded),queue('concluded',scope)),
-       link(spendValue(spend.spendPaise),allocation(scope))];
+       link(meteredSpendValue(spend.spendPaise),allocation(scope))];
     });
     return '<div id="brief-functions">'+section('Function scorecard',
       table(['Bank function','Operating agents','In progress','Concluded','On time','Median turnaround','Metered spend'],rows),
@@ -119,7 +110,19 @@
     ];
     const markup=rows.map(([label,count,reason,href])=>[esc(label),count===undefined?'Unavailable':number(count),esc(reason),
       link('Open '+esc(label)+' →',href)]);
-    return section('Needs attention',table(['Workspace','Items','What needs attention','Open queue'],markup),
+    const settlement=caseById('FBC-1042'), core=connector('c03'), budget=window.aiOpsViews.budgetSummary(state);
+    const spotlight=[
+      settlement?.status==='Needs review'?link('Settlement review · ₹620','case/FBC-1042/approvals'):'',
+      core?.health==='Degraded'?link('Core banking · '+number(core.latency)+' ms','connector/c03'):'',
+      budget.variance>0?link('December budget forecast · '+rupee(Math.round(budget.variance)).replace(/\.00$/,'')+' over','operations/budget'):''
+    ].filter(Boolean);
+    const newIncidents=window.phase7Operations?.openIncidents()||[];
+    const version=window.phase7Operations?.versionAttention();
+    const incidentLinks=newIncidents.length?'<div class="p7o-tower-incidents">'+newIncidents.map(incident=>
+      link(esc(incident.title),'governance/incidents?open=incident:'+incident.id)).join('')+'</div>':'';
+    if(version)spotlight.push(link(esc(version.label),version.route));
+    return section('Needs attention',incidentLinks+table(['Workspace','Items','What needs attention','Open queue'],markup)+
+      (spotlight.length?'<div class="p6-spotlight">'+spotlight.join('')+'</div>':''),
       'Each count opens the workspace that owns the next action.');
   }
   function decisionDesk(cohorts,period){
@@ -147,37 +150,95 @@
       '</div></section>';
   }
   function execBrief(){
-    const period=reportingWindow(), cohorts=caseCohorts(period), effort=effortSummary(cohorts.concluded);
+    const period=reportingWindow(), cohorts=caseCohorts(period);
     const operating=operatingAgents(), spend=spendSummary(), attempts=runsInWindow(period);
     const priced=attempts.filter(r=>Number.isFinite(r.cost));
     const runCost=priced.reduce((total,r)=>total+Math.round(r.cost*100),0);
     const runSummary=number(attempts.length)+' attempts · '+(priced.length?rupee(runCost/100):'Cost unavailable');
-    return '<div class="tower-review"><header class="control-page-head"><div><h1>Control Tower</h1><p>Bank decisions, agent activity and outcomes.</p></div>'+reportingControls()+'</header>'+
-      decisionDesk(cohorts,period)+'<section aria-label="Operating metrics"><div class="grid tower-metrics">'+
+    return '<div class="tower-review"><header class="control-page-head"><div><h1>Control Tower</h1><p>Bank decisions, agent activity and outcomes.</p></div>'+reportingControls()+
+      '<div class="p7o-header-actions">'+(window.phase7Operations?.emergencyButton()||'')+'</div></header>'+
+      decisionDesk(cohorts,period)+window.phase6Value.impact(period)+'<section aria-label="Operating metrics"><div class="grid tower-metrics">'+
       metric('Operating agents',number(operating.active.length),number(operating.observed)+' with recorded attempts','Blocks','functions')+
       caseMetrics(cohorts)+
-      metric('All AI usage spend',spendValue(spend.spendPaise),spend.pricedRecords?'Models, tools and compute'+(spend.unpricedRecords?' · partial coverage':''):'No priced meter records','Wallet','operations/allocation')+
-      metric('Estimated staff hours saved',effort.minutes===null?'Not measured yet':unitHours(effort.minutes),
-       effort.minutes===null?'Needs validated time-per-case inputs':effort.covered+' of '+cohorts.concluded.length+' concluded cases with validated inputs','Activity',queue('hours'))+'</div>'+
+      metric('All AI usage spend',meteredSpendValue(spend.spendPaise),spend.pricedRecords?'Models, tools and compute'+(spend.unpricedRecords?' · partial coverage':''):'No priced meter records','Wallet','operations/allocation')+
+      window.phase6Value.staffMetric(period)+'</div>'+window.phase6Value.layers(period)+
       '<div class="tower-cost-foot"><strong>Case-linked agent run cost</strong><span>'+esc(runSummary)+'</span>'+link('View agent runs →','runs/all')+'</div></section>'+
-      '<div class="tower-stack">'+needsAttention(cohorts)+trends(cohorts,period)+functionScorecard()+'</div></div>';
+      '<div class="tower-stack">'+needsAttention(cohorts)+window.phase6Autonomy.summary()+trends(cohorts,period)+functionScorecard()+'</div></div>';
+  }
+  const functionPath = id => id ? 'function/'+id : 'functions';
+  const functionSystems = items => [...new Set(items.flatMap(a=>a.dependencies))].map(connector).filter(Boolean);
+  const developmentCandidates = 20;
+
+  function functionWorkspace(selected, content) {
+    const options = [['', 'All functions', 'LayoutDashboard'],
+      ...branches.map((b,i)=>[b.id,b.short,branchIcons[i]])];
+    const pane = '<nav class="bank-function-pane" aria-label="Banking functions"><h2>Banking functions</h2>'+
+      options.map(([id,label,ico])=>
+        '<a href="#'+functionPath(id)+'"'+(id===selected?' aria-current="page"':'')+
+        '>'+icon(ico)+'<span>'+esc(label)+'</span></a>').join('')+'</nav>';
+    const picker = '<label class="bank-function-picker"><span>Banking function</span>'+
+      '<select data-bank-function-picker>'+opt(options.map(([id,label])=>[functionPath(id),label]),functionPath(selected))+
+      '</select></label>';
+    return '<div class="bank-functions-workspace"><div class="bank-functions-layout">'+pane+picker+
+      '<div class="bank-functions-main">'+content+'</div></div></div>';
+  }
+  document.addEventListener('change',event=>{
+    if(event.target.matches('[data-bank-function-picker]'))go(event.target.value);
+  });
+
+  function systemHealth(systems) {
+    const degraded=systems.filter(system=>system.health==='Degraded').length;
+    const pending=systems.filter(system=>system.health==='Pending').length;
+    const issues=[[degraded,'degraded'],[pending,'pending access']].filter(([count])=>count);
+    if(issues.length){
+      return {label:issues.map(([count,label])=>number(count)+' '+label).join(' · '),tone:degraded?'degraded':'pending'};
+    }
+    return systems.length ? {label:number(systems.length)+' healthy',tone:'healthy'} :
+      {label:'No systems mapped',tone:'unmapped'};
   }
   function directory(){
-    return head('Bank Functions','Open a function to see business outcomes, deployed agents and decisions that need the bank’s attention.',actionLink('Function scorecard','overview/brief-functions'),'Function directory')+
-      '<div class="directory-intro"><div>'+glyph('Landmark')+'<strong>'+number(branches.length)+' bank functions</strong><p>Each page ties outcomes, cases and agent activity to its operating area.</p></div><div>'+glyph('Blocks','teal')+'<strong>'+number(catalogueAgents().length)+' mapped agents</strong><p>Find available agents and operating deployments by function.</p></div></div>'+
-      '<div class="page-section grid grid-2">'+branches.map((b,i)=>{
-       const d=domain[b.id],cs=caseCohorts(reportingWindow(),{branch:b.id}),as=catalogueAgents().filter(a=>a.branch===b.id);
-       return '<article class="panel directory-tile"><div class="between">'+glyph(branchIcons[i],['','teal','plum','amber'][i%4])+(as.length?badge(as.filter(running).length+' active · '+as.length+' mapped'):badge('Coverage gap: 20 candidate workflows, 0 agents mapped','warn'))+'</div><h2>'+link(esc(b.name),'function/'+b.id)+'</h2><p>'+esc(d.objective)+'</p>'+
-        '<div class="directory-values"><div><small>Operating owner</small><b>'+esc(d.owner)+'</b></div><div><small>Cases concluded</small><b>'+number(cs.concluded.length)+'</b></div></div>'+
-        '<div class="actions">'+actionLink('Open function →','function/'+b.id)+actionLink('View agents','marketplace/'+b.id,'ghost')+'</div></article>';
-      }).join('')+'</div>';
+    const period=reportingWindow(), cases=allCases(), catalogue=catalogueAgents();
+    const rows=branches.map((b,i)=>{
+      const agents=catalogue.filter(a=>a.branch===b.id), live=agents.filter(running).length;
+      const {open,concluded}=caseCohorts(period,{branch:b.id},cases);
+      const awaiting=open?number(open.filter(c=>c.status==='Needs review').length):'Unavailable';
+      const health=systemHealth(functionSystems(agents));
+      const gap=!agents.length&&b.id==='development';
+      const coverage=gap?'<small class="bank-function-gap">Coverage gap · '+number(developmentCandidates)+' candidate workflows</small>':'';
+      const liveLabel=number(live)+' of '+number(agents.length)+' live';
+      const mobileSummary=liveLabel+(health.tone==='unmapped'?'':' · '+health.label);
+      return '<tr><th scope="row"><a class="bank-function-row-link" href="#'+functionPath(b.id)+'">'+icon(branchIcons[i])+
+        '<span>'+esc(b.short)+'</span>'+icon('ChevronRight')+'</a>'+coverage+
+        '<small class="bank-function-mobile-metrics">'+esc(mobileSummary)+'</small></th>'+
+        '<td class="bank-function-score-wide">'+number(live)+' <small>of '+number(agents.length)+'</small></td>'+
+        '<td>'+number(concluded.length)+'</td><td>'+awaiting+'</td>'+
+        '<td class="bank-function-score-wide"><span class="bank-function-health '+health.tone+'">'+esc(health.label)+'</span></td></tr>';
+    }).join('');
+    const scorecard='<section class="panel bank-function-scorecard" aria-labelledby="bank-functions-scorecard-title">'+
+      '<header class="panel-head"><div><h2 id="bank-functions-scorecard-title">All functions scorecard</h2><p>'+
+      number(branches.length)+' bank functions · '+number(catalogue.length)+' mapped agents</p></div></header>'+
+      '<table><thead><tr><th scope="col">Bank function</th><th scope="col" class="bank-function-score-wide">Live agents</th>'+
+      '<th scope="col">Cases concluded</th><th scope="col">Awaiting approval</th>'+
+      '<th scope="col" class="bank-function-score-wide">System health</th></tr></thead><tbody>'+rows+'</tbody></table></section>';
+    return head('Bank Functions','Compare agent coverage, case outcomes and system health across the bank.')+
+      functionWorkspace('',scorecard);
+  }
+
+  function functionSections(id) {
+    const items=Object.entries(functionSectionNames), active=functionSectionNames[extra]?extra:items[0][0];
+    return '<nav class="tabs bank-function-sections" aria-label="Function sections">'+
+      items.map(([key,label])=>'<a class="tab-link'+(key===active?' selected':'')+'" href="#'+functionPath(id)+'/'+key+
+        '"'+(key===active?' aria-current="page"':'')+'>'+esc(label)+'</a>').join('')+'</nav>';
   }
   function scorecardRows(items,period){
     const attempts=runsInWindow(period);
-    return table(['Agent','Deployment','Open cases','Concluded','Runs','Spend'],items.map(a=>{
+    return table(['Agent','Deployment','Open cases','Concluded','Runs','Spend','Review agreement'],items.map(a=>{
       const scope={agent:a.id,branch:a.branch}, cohort=caseCohorts(period,scope), spend=spendSummary(scope,period);
-      return [agentLink(a),badge(deployment(a.id)),cohort.open?number(cohort.open.length):'Unavailable',
-       number(cohort.concluded.length),link(number(count(attempts,r=>r.agent===a.id)),runsUrl('agent',a.id)),spendValue(spend.spendPaise)];
+      const agreement=window.phase6Autonomy.agreement(a.id,period);
+      return [agentLink(a),deploymentChip(a.id),cohort.open?number(cohort.open.length):'Unavailable',
+       number(cohort.concluded.length),link(number(count(attempts,r=>r.agent===a.id)),runsUrl('agent',a.id)),meteredSpendValue(spend.spendPaise),
+       agreement===null?'Unavailable':link(esc(agreement.toFixed(1)+'%'),'agent/'+a.id+'/performance')+
+        ' '+window.phase6Insights.sampleTag('Based on sample review history.')];
     }));
   }
   function functionPage(){
@@ -187,8 +248,8 @@
     const as=catalogueAgents().filter(a=>a.branch===b.id);
     const cohorts=caseCohorts(period,scope), spend=spendSummary(scope,period);
     const runs=runsInWindow(period).filter(r=>agent(r.agent)?.branch===b.id);
-    const live=as.filter(a=>['Active','Live'].includes(deployment(a.id)));
-    const systemIds=[...new Set(as.flatMap(a=>a.dependencies))];
+    const live=as.filter(running);
+    const systems=functionSystems(as);
     const caseItems=(cohorts.open||[]).slice().sort((a,b)=>Number(caseOverdue(b,period.clock))-Number(caseOverdue(a,period.clock))
       || Number(b.priority==='High')-Number(a.priority==='High')||b.at-a.at).slice(0,5);
     const scopeHref=(path,arg={})=>scopedUrl(path,{...scope,...arg});
@@ -198,40 +259,39 @@
     const topAgents=as.slice().sort((x,y)=>(flowCounts.get(y.id)||0)-(flowCounts.get(x.id)||0)).slice(0,5);
     const part=(id,contents)=>'<div class="p5-detail-section" id="function-'+id+'">'+contents+'</div>';
     const chooseLabel=(count,single,plural)=>number(count)+' '+(count===1?single:plural);
-    const title=b.short;
-    const banner='<div class="function-banner">'+glyph(branchIcons[branches.indexOf(b)])+'<div><h1>'+esc(title)+'</h1><p>'+
-      esc(b.name===title?d.objective:b.name+' · '+d.objective)+'</p></div><div class="function-owner"><small>Operating owner</small><b>'+esc(d.owner)+'</b></div>'+
-      detailBackLink('functions','Bank Functions')+'</div>';
+    const banner='<div class="function-banner">'+glyph(branchIcons[branches.indexOf(b)])+
+      '<div class="bank-function-title"><h1>'+esc(b.name)+'</h1><p>'+esc(d.objective)+'</p></div>'+
+      '<div class="function-owner"><small>Operating owner</small><b>'+esc(d.owner)+'</b></div></div>';
     const snapshots='<div class="grid tower-metrics">'+
-      metric('Operating agents',number(live.length),chooseLabel(as.length,'agent mapped','agents mapped'),'Blocks',agentsHref)+
+      metric('Operating agents',number(live.length),number(live.length)+' live of '+number(as.length)+' in the catalogue','Blocks',agentsHref)+
       caseMetrics(cohorts,scope)+
-      metric('Metered spend',spendValue(spend.spendPaise),spend.pricedRecords?'Charges attributed to this function':'No priced records mapped to this function','Wallet',scopeHref('operations'),'amber')+
+      metric('Metered spend',meteredSpendValue(spend.spendPaise),spend.pricedRecords?'Charges attributed to this function':'No priced records mapped to this function','Wallet',scopeHref('operations/spend'),'amber')+
       metric('Recorded attempts',number(runs.length),'Technical activity in the selected period','Activity',scopeHref('runs/all'))+'</div>';
     const research=!as.length?'<div class="page-section">'+section('Candidate workflows',kv([
       ['Programme eligibility','Confirm the programme rules and applicant evidence.'],
       ['Cooperative servicing','Identify the member system and approved service changes.'],
       ['Public programme reporting','Agree the reporting calendar and submission owner.']
-    ]),'Discovery shortlist · 20 candidate workflows · 0 agents mapped')+'</div>':'';
+    ]),'Discovery shortlist · '+number(developmentCandidates)+' candidate workflows · 0 agents mapped')+'</div>':'';
     const agentsBlock=section('Top agents',topAgents.length?scorecardRows(topAgents,period):empty('No agents are mapped to this function.'),
       'Ranked by cases opened in the selected period.',link('All '+chooseLabel(as.length,'agent','agents')+' in Professional Agents',agentsHref));
     const casesBlock=section('Open cases',caseItems.length?table(['Case','Owner','State','Opened'],caseItems.map(c=>[
       link(esc(c.id+' · '+c.name),'case/'+c.id),esc(c.owner||'Unassigned'),badge(c.status),esc(at(c.at))
     ])):empty(cohorts.open?'No open cases in this function.':'Historical backlog is unavailable.'),
     'Priority work and overdue cases.',link(cohorts.open?'All '+chooseLabel(cohorts.open.length,'open case','open cases')+' in Cases & Approvals':'Open Cases & Approvals',casesHref));
-    const systemsBlock=section('Systems and their health',systemIds.length?table(['Bank system','Connection','Bank owner','Agents using this system'],systemIds.map(id=>{
-      const c=connector(id);
-      return [link(esc(c?.name||id),'connector/'+id),badge(c?.health||'Pending'),esc(c?.owner||'Unassigned'),number(as.filter(a=>a.dependencies.includes(id)).length)];
-    })):empty('Identify bank systems before mapping an agent.'),
-    'Connections used by the agents in this function.',link('All '+chooseLabel(systemIds.length,'system','systems')+' in Bank Integrations & MCP',scopeHref('integrations/systems')));
+    const systemsBlock=section('Systems and their health',systems.length?table(['Bank system','Connection','Bank owner','Agents using this system'],systems.map(c=>[
+      link(esc(c.name),'connector/'+c.id),badge(c.health),esc(c.owner||'Unassigned'),number(as.filter(a=>a.dependencies.includes(c.id)).length)
+    ])):empty('Identify bank systems before mapping an agent.'),
+    'Connections used by the agents in this function.',link('All '+chooseLabel(systems.length,'system','systems')+' in Bank Integrations & MCP',scopeHref('integrations/systems')));
     const costBlock=section('AI spend',kv([
-      ['Metered spend',spendValue(spend.spendPaise)],['Priced usage records',number(spend.pricedRecords)],
+      ['Metered spend',meteredSpendValue(spend.spendPaise)],['Priced usage records',number(spend.pricedRecords)],
       ['Case-linked estimated run cost',runs.length?rupee(runs.reduce((total,r)=>total+(Number.isFinite(r.cost)?r.cost:0),0)):'Unavailable']
-    ]),'Metered charges and case-linked estimates for this reporting period.',link('Review function spend in Usage & Cost',scopeHref('operations')));
+    ]),'Metered charges and case-linked estimates for this reporting period.',link('Review function spend in Usage & Cost',scopeHref('operations/spend')));
     const controls=section('Controls and evidence',kv([
       ['Decision boundary',esc(d.decision)],['Evidence required',esc(d.evidence)]
     ]),d.owner,link('Review policies in Governance','governance/policies'));
-    return banner+'<div class="p5-detail-stack">'+part('outcomes',snapshots+research)+part('performance',agentsBlock)+
-      part('queue',casesBlock)+part('dependencies',systemsBlock)+part('spend',costBlock)+part('controls',controls)+'</div>';
+    return banner+functionWorkspace(b.id,functionSections(b.id)+'<div class="p5-detail-stack">'+
+      part('outcomes',snapshots+research)+part('performance',agentsBlock)+part('queue',casesBlock)+
+      part('dependencies',systemsBlock)+part('spend',costBlock)+part('controls',controls)+'</div>');
   }
   const channelItems = [
     ['Bank-provided assistant','The bank’s app, website or assisted channels authenticate the customer. Read account status or draft a request, then confirm it in the bank channel.','Landmark','integrations/lab','Open bank assistant lab'],
@@ -273,7 +333,7 @@
   const ref = (entry, page = '') => 'agent/' + entry.id + (page ? '/' + page : '');
   const catalogRef = id => 'marketplace' + (id === 'all' ? '' : '/' + id);
   const iconFor = id => iconsByFunction[id] || 'Blocks';
-  const deploymentLabel = status => status === 'Proposed' ? 'Available' : status;
+  const catalogueStatus=()=>normalizeDeployment(params.get('status')||filters.marketStatus||'');
 
   function readiness(entry) {
     const systems = systemsFor(entry);
@@ -300,13 +360,13 @@
   }
   function catalogHeader() {
     const records=catalogueAgents();
-    const active=records.filter(a=>['Active','Live'].includes(deployment(a.id))).length;
-    const configured=records.filter(a=>deployment(a.id)==='Configured').length;
-    const available=records.filter(a=>deployment(a.id)==='Proposed').length;
+    const live=records.filter(a=>deployment(a.id)==='Live').length;
+    const approval=records.filter(a=>deployment(a.id)==='Approval').length;
+    const notDeployed=records.filter(a=>deployment(a.id)==='Not deployed').length;
     const isDistribution=sub==='distribution', covered=new Set(records.map(a=>a.branch)).size;
     const overview=[
-      ['Catalogue agents',number(records.length)],['Active agents',number(active)],['Configured',number(configured)],
-      ['Available to deploy',number(available)],['Functions covered',covered+' of '+branches.length]
+      ['Catalogue agents',number(records.length)],['Live agents',number(live)],['In approval',number(approval)],
+      ['Not deployed',number(notDeployed)],['Functions covered',covered+' of '+branches.length]
     ];
     const menu='<nav class="tabs p5-page-tabs" aria-label="Professional Agents views">'+[
       ['Catalogue',catalogRef('all'),!isDistribution],['Where agents are available','marketplace/distribution',isDistribution]
@@ -318,15 +378,28 @@
       (isDistribution?'':'<dl class="mr-catalog-summary" aria-label="Catalogue totals">'+
         overview.map(([label,value])=>'<div><dt>'+esc(label)+'</dt><dd>'+esc(value)+'</dd></div>').join('')+'</dl>');
   }
-  function branchNav(scope,totals){
-    const items=[{id:'all',name:'All functions',short:'All functions'},...branches];
-    return '<nav class="mr-function-chips" aria-label="Filter agents by bank function">'+items.map(b=>{
-      const count=b.id==='all'?catalogueAgents().length:(totals.get(b.id)||0);
-      return '<a class="btn mr-category'+(b.id===scope?' active':'')+'" href="#'+catalogRef(b.id)+
-        '" title="'+esc(b.name)+'"'+(b.id===scope?' aria-current="page"':'')+'>'+icon(iconFor(b.id))+'<span>'+esc(b.short||b.name)+
-        '</span><small aria-label="'+count+' agents">'+count+'</small></a>';
-    }).join('')+'</nav>';
+  function categoryHref(id,{clearAutonomy=false}={}){
+    const query=new URLSearchParams(params);
+    for(const key of ['open','recordSection','recordRun','recordStage'])query.delete(key);
+    if(clearAutonomy)query.delete('autonomy');
+    return catalogRef(id)+(query.size?'?'+query:'');
   }
+  function branchNav(scope,totals,total){
+    const items=[{id:'all',name:'All banking functions'},...branches];
+    const count=id=>number(id==='all'?total:totals.get(id)||0);
+    const shortcuts=items.map(b=>'<a class="mr-category'+(b.id===scope?' active':'')+'" href="#'+esc(categoryHref(b.id))+
+      '" title="'+esc(b.name)+'"'+(b.id===scope?' aria-current="page"':'')+'>'+icon(iconFor(b.id))+'<span>'+esc(b.short||b.name)+
+      '</span><small aria-label="'+count(b.id)+' agents">'+count(b.id)+'</small></a>').join('');
+    const options=items.map(b=>[b.id,(b.short||b.name)+' ('+count(b.id)+')']);
+    return '<nav class="mr-categories" aria-labelledby="catalogue-functions"><h2 id="catalogue-functions">Banking functions</h2>'+
+      shortcuts+'</nav><label class="mr-catalogue-phone-filter"><span>Banking functions</span>'+
+      '<select data-catalogue-function>'+opt(options,scope)+'</select></label>';
+  }
+  document.addEventListener('change',event=>{
+    const picker=event.target.closest('[data-catalogue-function]');
+    if(!picker)return;
+    go(categoryHref(picker.value));
+  });
   function outcomeMetrics() {
     const period = reportingWindow();
     const runsByCase = new Map();
@@ -351,31 +424,36 @@
     return summary;
   }
   function compactEntry(a, metrics) {
-    const {systems, pending, exception} = readiness(a);
-    const state = deployment(a.id);
-    const stateStyle = {Active:'active',Live:'active',Configured:'configured',Shadow:'configured',Approval:'configured',Paused:'paused',Proposed:'available'}[state] || 'available';
-    const needsFix = exception > pending;
-    const needsAccess = !systems.length || pending > 0;
-    const signal = needsFix ? 'Needs connection fix' : needsAccess ? 'Needs access' : 'Ready';
-    const outcomeCount = metrics?.outcomes || 0;
-    const unitCost = outcomeCount && metrics.priced === outcomeCount ? rupee(metrics.cost / outcomeCount) : '';
-    const outcomes = ['Active','Live'].includes(state) ?
-      '<dl class="mr-card-metrics"><div><dt>Outcomes in period</dt><dd>' + number(outcomeCount) + '</dd></div>' +
-      (unitCost ? '<div><dt>Est. run cost per outcome</dt><dd>' + esc(unitCost) + '</dd></div>' : '') + '</dl>' : '';
-    return '<article class="mr-agent-card" aria-labelledby="catalogue-title-' + esc(a.id) + '"><header><h3 id="catalogue-title-' +
-      esc(a.id) + '">' + esc(a.name) + '</h3><span class="mr-deployment mr-deployment-' + stateStyle + '">' +
-      esc(deploymentLabel(state)) + '</span></header>' + (a.builtByBank || window.phase5Builder?.lookupAgent?.(a.id) ? badge('Built by your bank','violet') : '') + '<p>' + esc(a.summary) + '</p>' + outcomes +
-      '<footer><span class="mr-readiness ' + (needsFix || needsAccess ? 'mr-readiness-warn' : 'mr-readiness-good') + '">' +
-      icon(needsFix || needsAccess ? 'CircleAlert' : 'CircleCheck') + esc(signal) + '</span>' +
-      '<a class="mr-open-agent" aria-label="View agent: ' + esc(a.name) + '" href="#' + ref(a) + '">View agent <span aria-hidden="true">→</span></a></footer></article>';
+    const {systems,pending}=readiness(a), status=deployment(a.id);
+    const needsFix=window.phase6Data.connectionFix(a,caseCohorts().open||[],connector,deployment);
+    const needsAccess=!systems.length||pending>0;
+    const signal=needsFix?'Needs connection fix':needsAccess?'Needs access':'Ready';
+    const outcomeCount=metrics?.outcomes||0;
+    const unitCost=outcomeCount&&metrics.priced===outcomeCount?rupee(metrics.cost/outcomeCount):'';
+    const agreement=window.phase6Autonomy.agreement(a.id);
+    const level=status==='Live'?window.phase6Autonomy.levelInfo(a.id):null;
+    const showAgreement=['Live','Shadow'].includes(status)&&agreement!==null;
+    const outcomes=status==='Live'?'<dl class="mr-card-metrics"><div><dt>Outcomes in period</dt><dd>'+number(outcomeCount)+'</dd></div>'+
+      (unitCost?'<div><dt>Est. run cost per outcome</dt><dd>'+esc(unitCost)+'</dd></div>':'')+'</dl>':'';
+    return '<article class="mr-agent-card" aria-labelledby="catalogue-title-'+esc(a.id)+'"><header><h3 id="catalogue-title-'+
+      esc(a.id)+'">'+esc(a.name)+'</h3>'+deploymentChip(a.id)+'</header>'+
+      (a.builtByBank?badge('Built by your bank','violet'):'')+pauseCopy(a.id)+'<p>'+esc(a.summary)+'</p>'+
+      (level||showAgreement?'<div class="p6-agent-signals">'+
+        (level?'<small>'+esc(level.name)+'</small>':'')+
+        (showAgreement?'<small>Review agreement <b>'+esc(agreement.toFixed(1))+'%</b> '+
+          window.phase6Insights.sampleTag('Based on sample review history.')+'</small>':'')+'</div>':'')+outcomes+
+      '<footer><span class="mr-readiness '+(needsFix||needsAccess?'mr-readiness-warn':'mr-readiness-good')+'">'+
+        icon(needsFix||needsAccess?'CircleAlert':'CircleCheck')+esc(signal)+'</span><div class="p6-catalogue-actions">'+
+        (status==='Not deployed'?btn('Deploy','agent-deploy',a.id,''):'')+
+        '<a class="mr-open-agent" aria-label="View agent: '+esc(a.name)+'" href="#'+ref(a)+'">View agent <span aria-hidden="true">→</span></a></div></footer></article>';
   }
   function categoryRows(scope, entries, metricsByAgent, totals) {
     const groups = scope === 'all' ? branches : branches.filter(b => b.id === scope);
     return groups.map(b => {
       const planned = totals.get(b.id) || 0;
       const matching = entries.filter(a => a.branch === b.id);
-      if (!matching.length && (planned || (scope === 'all' && (agentQuery || filters.marketStatus)))) return '';
-      const caption = scope === 'all' && planned ? link('View category →',catalogRef(b.id)) :
+      if (!matching.length && (planned || (scope === 'all' && (agentQuery||catalogueStatus()||params.has('level')||params.has('autonomy'))))) return '';
+      const caption = scope === 'all' && planned ? link('View category →',categoryHref(b.id)) :
         link('Open function dashboard →','function/'+b.id);
       const coverage = b.id === 'development' ? 'Coverage gap: 20 candidate workflows, 0 agents mapped' : 'No agents mapped';
       const cards = matching.length ? '<div class="mr-agent-grid">' + matching.map(a=>compactEntry(a,metricsByAgent.get(a.id))).join('') + '</div>' :
@@ -419,20 +497,29 @@
     if (sub === 'distribution') return distribution();
     const scope = branches.some(b => b.id === sub) ? sub : 'all';
     const q = agentQuery.toLowerCase().trim();
-    const status = filters.marketStatus || '';
+    const status=catalogueStatus(), level=params.get('level')||'', autonomy=params.get('autonomy')||'';
+    const target='marketplace'+(scope==='all'?'':'/'+scope);
     const totals = new Map();
     const metricsByAgent = outcomeMetrics();
     const records = catalogueAgents();
     for (const a of records) totals.set(a.branch, (totals.get(a.branch) || 0) + 1);
-    const entries = records.filter(a => (scope === 'all' || a.branch === scope) &&
-      (!status || deployment(a.id) === status) &&
+    const matchingFilters = records.filter(a => (!status||deployment(a.id)===status)&&
+      (!level||(deployment(a.id)==='Live'&&String(window.phase6Autonomy.levelInfo(a.id)?.level)===level))&&
+      (!autonomy||Boolean(window.phase6Autonomy.recommendation(a.id)))&&
       (!q || [a.name,a.workflow,a.summary,a.example,branch(a.branch)?.name].join(' ').toLowerCase().includes(q)));
+    const matchingTotals=new Map();
+    for(const a of matchingFilters)matchingTotals.set(a.branch,(matchingTotals.get(a.branch)||0)+1);
+    const entries=scope==='all'?matchingFilters:matchingFilters.filter(a=>a.branch===scope);
     const groups = categoryRows(scope, entries, metricsByAgent, totals);
-    return wrap(catalogHeader() + '<div class="p5-catalog-layout">' + branchNav(scope, totals) +
+    return wrap(catalogHeader() + '<div class="mr-catalog-layout p7-catalog-layout">' + branchNav(scope, matchingTotals, matchingFilters.length) +
       '<div class="mr-catalog-list"><div class="mr-toolbar"><label class="mr-search">' + icon('Search') +
       '<input type="search" data-search="agentQuery" aria-label="Search agents" placeholder="Search an agent, workflow or use case" value="' + esc(agentQuery) + '"></label>' +
-      '<div class="mr-toolbar-select"><select aria-label="Filter by deployment" data-filter="marketStatus">' +
-      opt([['','All deployment states'],'Active','Live','Configured',['Proposed','Available'],'Approval','Shadow','Paused'],status) + '</select></div>' +
+      '<div class="mr-toolbar-select"><select aria-label="Filter by deployment" data-query="status" data-route="'+esc(target)+'">'+
+      opt([['','All deployment states'],'Live','Shadow','Approval','Paused','Not deployed'],status)+'</select></div>'+
+      '<div class="mr-toolbar-select"><select aria-label="Filter by autonomy level" data-query="level" data-route="'+esc(target)+'">'+
+      opt([['','All autonomy levels'],['1','Assist'],['2','Recommend'],['3','Act with approval'],['4','Act within limits']],level)+'</select></div>'+
+      (autonomy?'<div class="p6-autonomy-filter">'+badge('Needs autonomy decision','warn')+
+        link('Clear',categoryHref(scope,{clearAutonomy:true}))+'</div>':'')+
       '<span class="muted" aria-live="polite">' + number(entries.length) + ' agents shown</span></div>' +
       (groups || '<div class="mr-empty"><strong>No agents match</strong><p>Try another function, deployment state or search term.</p></div>') +
       '</div></div>');
@@ -440,11 +527,11 @@
   function detailHeader(a,current,rs){
     const b=branch(a.branch), meta=window.phase5Builder?.lookupAgent?.(a.id);
     const {systems,ready}=readiness(a);
-    const actions=meta
-      ?actionLink('Open builder',a.draftRoute||meta.draftRoute||'agent-builder/drafts','primary')
-      :btn(current==='Active'?'Pause deployment':'Deploy','agent-deploy',a.id,'primary')+btn('Test','agent-test',a.id);
+    const actionName=current==='Live'?'Pause':current==='Paused'?'Resume':current==='Approval'?'Review deployment':'Deploy';
+    const actions=meta?actionLink('Open builder',a.draftRoute||meta.draftRoute||'agent-builder/drafts','primary'):
+      (state.role!=='Leadership'||current==='Not deployed'?btn(actionName,'agent-deploy',a.id,'primary'):'')+btn('Test','agent-test',a.id);
     return '<header class="mr-detail-hero"><div class="mr-detail-intro"><div class="mr-detail-identity">'+glyph(iconFor(a.branch))+
-      badge(deploymentLabel(current))+(meta?badge('Built by your bank','violet'):'')+'</div><h1>'+esc(a.name)+'</h1><p>'+esc(a.summary)+
+      deploymentChip(a.id)+(meta?badge('Built by your bank','violet'):'')+pauseCopy(a.id)+'</div><h1>'+esc(a.name)+'</h1><p>'+esc(a.summary)+
       '</p><div class="mr-actions">'+actions+detailBackLink(catalogRef(b?.id||'all'),'Professional Agents')+
       '</div></div><div class="mr-detail-stats">'+labelCell('Bank connections',esc(ready+' of '+systems.length+' healthy'))+
       labelCell('Execution attempts',number(rs.length))+labelCell('Bank approver',esc(a.approval))+'</div></header>';
@@ -469,7 +556,7 @@
       ['Latest evaluation',evaluation?link(esc(evaluation.name),evaluation.href||'governance/evaluations'):'No evaluation recorded'],
       ...(evaluation?[['Result',esc(evaluation.result||evaluation.status||'Unavailable')]]:[])
     ]);
-    return '<div class="p5-detail-stack"><div class="grid wide-narrow mr-detail-grid">'+
+    return '<div class="p5-detail-stack">'+window.phase6Autonomy.about(a.id)+'<div class="grid wide-narrow mr-detail-grid">'+
       section('How this agent works','<div class="mr-workflow">'+process+'</div>','Trigger, records, review and writeback')+
       '<div class="stack">'+section('Use cases','<ul class="mr-use-list">'+(a.uses||[]).map(text=>'<li>'+esc(text)+'</li>').join('')+'</ul>')+
       section('Bank scenario',caseExample(a,sample))+'</div></div>'+
@@ -492,11 +579,11 @@
       link(esc(c.id+' · '+c.name),'case/'+c.id),badge(c.status),esc(c.owner||'Unassigned')
     ])):empty('No cases in the selected period.');
     const statuses=['Completed','Waiting review','Running','Failed','Blocked'];
-    return '<div class="p5-detail-stack"><div class="grid grid-4">'+
+    return '<div class="p5-detail-stack">'+window.phase6Autonomy.scorecard(a.id)+'<div class="grid grid-4">'+
       metric('Open cases',open?number(open.length):'Unavailable','Current snapshot','Files',scopedUrl('cases/all',{...scope,cohort:'in-progress'}))+
       metric('Concluded',number(concluded.length),'Verified dispositions','CircleCheck',scopedUrl('cases/all',{...scope,cohort:'concluded'}))+
       metric('Execution attempts',number(rs.length),'Selected reporting period','Activity',runPath)+
-      metric('Metered spend',spend.spendPaise==null?'Unavailable':rupee(spend.spendPaise/100),'Attributed to this agent','Wallet',spendPath)+'</div>'+
+      metric('Metered spend',meteredSpendValue(spend.spendPaise),'Attributed to this agent','Wallet',spendPath)+'</div>'+
       '<div class="grid wide-narrow">'+section('Caseload',ledger,'Unique bank cases in the selected period.',link('Open agent cases',casePath))+
       '<div class="stack">'+section('Runs',kv(statuses.map(status=>[
         status==='Waiting review'?'Runs paused for review':status,link(number(rs.filter(r=>technicalRunStatus(r)===status).length),scopedUrl('runs/all',{...scope,status}))
@@ -505,18 +592,30 @@
         ['Metered usage records',number(spend.pricedRecords)]
       ]),'',link('Open Usage & Cost',spendPath))+'</div></div></div>';
   }
-  function detail(){
-    const a=agent(sub);
-    if(!a)return list();
+  function record(id,{panel=false}={}){
+    const a=agent(id);
+    if(!a)return null;
     const current=deployment(a.id), rs=runsInWindow().filter(r=>r.agent===a.id);
     const cases=allCases().filter(c=>c.agent===a.id);
     const sample=a.id===amlAgentId?caseById(amlCaseId):cases.find(c=>c.featured)||cases[0];
-    const active=['runs','performance'].includes(extra)?'performance':'about';
-    return wrap(detailHeader(a,current,rs)+tabs([['about','About'],['performance','Performance']],active)+
-      (active==='performance'?performance(a,rs):about(a,sample)));
+    const active=['runs','performance'].includes(extra)?'performance':extra==='versions'?'versions':'about';
+    const sections=[['about','About'],['performance','Performance'],['versions','Versions']];
+    const versions=()=>window.phase7Operations?.versionView(a)||empty('There are no recorded versions.');
+    const content={about:()=>about(a,sample),performance:()=>performance(a,rs),versions};
+    if(!panel){
+      return {body:wrap(detailHeader(a,current,rs)+tabs(sections,active)+content[active]())};
+    }
+    const header='<div class="ops-record-ribbon">'+deploymentChip(id)+pauseCopy(id)+'</div><p class="p7-record-description">'+esc(a.summary)+'</p>';
+    const sectionsNav='<nav class="p5-section-nav" aria-label="Agent sections">'+
+      sections.map(([key,label])=>link(label,'agent/'+id+'/'+key)).join('')+'</nav>';
+    const body=wrap(header+sectionsNav+sections.map(([key])=>'<div id="agent-'+key+'" class="p5-detail-section">'+content[key]()+'</div>').join(''));
+    const actions=(current==='Live'&&state.role!=='Leadership'&&!a.builtByBank?btn('Pause','agent-deploy',id):'')+
+      (window.phase6Autonomy?.stepAction?.(id)||'');
+    return {title:a.name,reference:id,body,actions};
   }
+  function detail(){return record(sub)?.body||list();}
 
-  window.marketRework = {list,detail};
+  window.marketRework = {list,detail,record};
   window.marketReworkIcons = [...Object.values(iconsByFunction),'Blocks','Cable','Activity','CircleAlert','Search','CircleCheck','Zap','ClipboardList'];
 
 })();
@@ -610,7 +709,7 @@
     const statuses=current==='all'?[...runStatusOptions,['Completed','Completed'],['Running','Running']]:runStatusOptions;
     return '<div class="ops-filter-main">'+search+
       filterLabel('Function','branch',[['','All functions'],...branches.map(x=>[x.id,x.short])],base)+
-      filterLabel('Agent','agent',[['','All agents'],...scopedAgents.map(a=>[a.id,a.name])],base)+
+      window.renderAgentPicker(scopedAgents,params.get('agent')||'',base)+
       filterLabel('Status','status',[['','All statuses'],...statuses],'runs/'+current,activeRunStatus())+
       filterLabel('Model','model',[['','All models'],...models],base)+
       filterLabel('Bank system','connector',[['','All systems'],...connectors.map(c=>[c.id,c.name])],base)+
@@ -626,7 +725,7 @@
     return '<nav class="ops-queue-tabs" aria-label="' + (workspace==='cases'?'Case queues':'Run views') + '">' +
       lists.map(([id,label,value]) => '<a class="' + (id===current?'is-current':'') + '" href="#' +
         esc(sameFilters(workspace,id)) + '" ' + (id===current?'aria-current="page"':'') + '>' + esc(label) +
-        '<span>' + esc(value) + '</span></a>').join('') + '</nav>';
+        (value===null?'':'<span>'+esc(value)+'</span>')+'</a>').join('')+'</nav>';
   }
   function sortCaseRows(rows) {
     const sort = params.get('sort') || 'priority';
@@ -641,6 +740,9 @@
       if (params.get('agent') && c.agent!==params.get('agent')) return false;
       if (params.get('workflow') && c.workflowId!==params.get('workflow')) return false;
       if (params.get('owner') && c.owner!==params.get('owner')) return false;
+      if(params.get('reviewer')&&!window.phase6Insights.matchesReviewer(c,params.get('reviewer'),period,params.get('cohort')==='concluded'))return false;
+      if(params.get('reason')&&!window.phase6Autonomy.hasReason(c,params.get('reason'),period))return false;
+      if(params.get('ageBand')&&(!isOpen(c)||window.phase6Insights.orderBand(c,period)!==params.get('ageBand')))return false;
       if (params.get('priority') && c.priority!==params.get('priority')) return false;
       const status=params.get('status');
       if (status==='Unresolved' && !isOpen(c) || status && status!=='Unresolved' && c.status!==status) return false;
@@ -688,7 +790,10 @@
       bankFunction&&link(esc(bankFunction.short),'function/'+bankFunction.id),
       scopedAgent&&link(esc(scopedAgent.name),'agent/'+scopedAgent.id),
       workflow&&esc(workflow.name),cohort&&names[cohort],
-      params.get('due')==='24h'?'Due in 24 hours':null,category&&esc(category),stage!==null?'Stage '+(Number(stage)+1):null
+      params.get('due')==='24h'?'Due in 24 hours':null,category&&esc(category),stage!==null?'Stage '+(Number(stage)+1):null,
+      params.get('reviewer')&&esc(params.get('reviewer')),
+      params.get('reason')&&esc(window.phase6Autonomy.reasonNames[params.get('reason')]||'Disagreement reason'),
+      params.get('ageBand')&&esc(({'under-one':'Under 1 day','one-to-three':'1 to 3 days','three-to-seven':'3 to 7 days','over-seven':'Over 7 days'})[params.get('ageBand')]||'Case age')
     ].filter(Boolean);
     return dimensions.length?'<div class="ops-inline-context">'+icon('Filter')+'<span>'+dimensions.join(' · ')+'</span><b>'+
       number(rows.length)+' matches</b></div>':'';
@@ -698,14 +803,15 @@
   let selectedQueue = '';
   const selectedCases = new Set();
   const isReviewer = () => state.role !== 'Leadership';
-  const canReturn = c => c.status==='Needs review' && !window.settlementReview.owns(c.id) && !window.phase5Builder?.ownsCase(c) &&
+  const canReturn = c => c.status==='Needs review' && !window.settlementReview.owns(c.id) && !window.phase5Builder?.ownsCase(c) && !window.phase6Autonomy.ownsCase(c) &&
     c.id!==amlCaseId && !regulatoryWorkflow(c.workflowId) &&
     typeof canReviewGenericCase==='function' && canReviewGenericCase(c);
   const isAssigned = c => c.status==='Needs review' && (typeof assignedReviewerCanDecide==='function'
     ? assignedReviewerCanDecide(c)
     : canReturn(c)||Boolean(window.settlementReview.eligible(c)));
-  const caseState = c => window.settlementReview.owns(c.id)?window.settlementReview.status(c):
-    window.genericCaseReview?.owns(c)?window.genericCaseReview.status(c):badge(c.status);
+  const caseState = c => (window.settlementReview.owns(c.id)?window.settlementReview.status(c):
+    window.genericCaseReview?.owns(c)?window.genericCaseReview.status(c):badge(c.status))+
+    (window.phase7Operations?.manualLabel(c)?badge('Manual while paused','warn'):'');
   const caseReceipt = c => c.receipt||c.reviewReceipt||c.amlDecision?.receipt||c.regulatoryDecision?.receipt||
     (c.decision==='Approved for execution'?'Awaiting the bank receipt':
     c.decision==='Returned'||c.amlDecision?.action==='return'||c.regulatoryDecision?.action==='return'?
@@ -918,7 +1024,10 @@
     const all=Object.hasOwn(selection,cohort)?selection[cohort]:scoped;
     const available=[['mine','Assigned to me'],['due','Due in 24 hours'],
       ['approvals','Awaiting approval'],['overdue','Past deadline'],['blocked','Blocked'],['all','All cases']];
-    const counts=available.map(([id,name])=>[id,name,selectCases(all,id,period).length]);
+    const counts=[...available.map(([id,name])=>[id,name,selectCases(all,id,period).length]),['insights','Insights',null]];
+    if(sub==='insights')return wrap(header('Bank operations','Cases & Approvals',
+      'Track decisions, reviewer workload and approval timing.',actionLink('Open all cases','cases/all'),'ClipboardList')+
+      queueTabs('cases','insights',counts)+window.phase6Insights.render(period));
     const filtered=selectCases(all,current,period), visible=pageSlice(filtered,12);
     const selectionTools=caseSelection(visible);
     const titles={all:'Business case queue',approvals:'Awaiting approval',overdue:'Past deadline',blocked:'Blocked work',
@@ -955,7 +1064,7 @@
           (c?.status==='Open'&&c.decision==='Approved for execution'?'<br><span>Case approved · bank receipt pending</span>':'')),
         stacked(r.connector?link(esc(systemName(r.connector)),'connector/'+r.connector):'Unavailable',esc(r.model)),
         stacked('<b>'+esc(amount(r.ms))+'</b>',Number.isFinite(r.cost)?esc(rupee(r.cost))+' estimated':'Unavailable'),
-        actionLink('Open trace',rPath(r.id))
+        actionLink('View run',rPath(r.id))
       ];
     }));
   }
@@ -1239,7 +1348,7 @@
   }
   const previewLink=(label,href)=>'<a class="text-link" data-record-preview href="#'+esc(href)+'">'+esc(label)+'</a>';
   function caseNextAction(c,runs){
-    if(window.phase5Builder?.ownsCase(c))return '';
+    if(window.phase7Operations?.ownsCase(c)||window.phase7Budgets.ownsCase(c)||window.phase5Builder?.ownsCase(c)||window.phase6Autonomy.ownsCase(c))return '';
     if(window.settlementReview.owns(c.id))return window.settlementReview.nextAction(c);
     if(window.genericCaseReview?.owns(c))return window.genericCaseReview.nextAction(c);
     if(isAssigned(c))return btn('Review decision','review-case',c.id,'primary');
@@ -1259,12 +1368,13 @@
     }).join('')+'</ol>';
   }
 
-  function caseDetail(){
-    const c=caseById(sub);
-    if(!c)return cases();
+  function caseRecord(id,{panel=false}={}){
+    const c=caseById(id);
+    if(!c)return null;
     const a=agent(c.agent), co=c.connector?connector(c.connector):null;
-    const runs=allRuns().filter(r=>r.caseId===c.id), next=statusCopy[c.status]||statusCopy.Open;
-    const built=window.phase5Builder?.ownsCase(c), isAml=c.id===amlCaseId, workflow=regulatoryWorkflow(c.workflowId);
+    const runs=allRuns().filter(r=>r.caseId===c.id), next=c.decision==='Rejected'?
+      ['Case rejected','The case has a recorded rejection. Review the reason and the case evidence.']:statusCopy[c.status]||statusCopy.Open;
+    const built=window.phase5Builder?.ownsCase(c), autonomy=window.phase6Autonomy.ownsCase(c), isAml=c.id===amlCaseId, workflow=regulatoryWorkflow(c.workflowId);
     const traced=runs.filter(r=>r.result&&r.stages?.length);
     const selected=traced.find(run=>run.id===params.get('run'))||traced[0];
     const scope=caseLocation();
@@ -1287,27 +1397,42 @@
       section('Case details',kv([
         ['Bank function',link(esc(branch(c.branch)?.name||'Bank function'),'function/'+c.branch)],['Owner',esc(c.owner)],
         ['Channel',esc(c.channel)],['Assigned agent',a?link(esc(a.name),'agent/'+a.id):'Unavailable'],
-        ['Bank connector',co?link(esc(co.name),'connector/'+co.id):'Unavailable'],['Opened',dateTime(c.at)+' IST']
+        ['Bank connector',co?link(esc(co.name),'connector/'+co.id):'Unavailable'],['Opened',dateTime(c.at)+' IST'],
+        ...(c.versionRef?[['Agent version',esc(c.versionRef)]]:[]),
+        ...(window.phase7Operations?.manualLabel(c)?[['Operating mode',esc(window.phase7Operations.manualLabel(c))]]:[])
       ]))+'</div>';
-    const decision=built?window.phase5Builder.approvalView(c):workflow&&selected?regulatoryApproval(c,traced):isAml&&runs.length?
+    const operationReview=window.phase7Operations?.ownsCase(c);
+    const controlled=operationReview||window.phase7Budgets.ownsCase(c);
+    const controlView=()=>window.phase7Operations?.ownsCase(c)?window.phase7Operations.approvalView(c):window.phase7Budgets.approvalView(c);
+    const decision=controlled?controlView():autonomy?window.phase6Autonomy.approvalView(c):built?window.phase5Builder.approvalView(c):workflow&&selected?regulatoryApproval(c,traced):isAml&&runs.length?
       amlCaseApproval(c,runs):a?caseApproval(c,a):section('Decision and receipt',empty('The workflow decision is unavailable.'));
-    const evidence=built?section('Evidence & records',kv([['Submission',esc(c.summary)],
+    const evidence=controlled?section('Evidence & records',kv([['Request',esc(c.summary)],['Owner',esc(c.owner)]])):autonomy?section('Evidence & records',kv([['Request',esc(c.summary)],['Agent scorecard',link('View sample review evidence','agent/'+c.agent+'/performance')]])):built?section('Evidence & records',kv([['Submission',esc(c.summary)],
       ['Agent setup',a?.draftRoute?link('Open builder record',a.draftRoute):'Unavailable'],
       ['Approval outcome',esc(caseReceipt(c))]
     ]),'Review the test and release evidence with the proposed workflow.'):
       selected?amlCaseEvidence(c,traced):a&&co?caseEvidence(c,a,co):section('Evidence & records',empty('No source records are linked.'));
     const execution=section('What the agents did',runTimeline(runs),'Each attempt has its own technical result.')+
       (selected?agentPipeline(selected,traced):'');
-    const action=(label,kind,variant,caseId)=>built
-      ?btn(label,'p5b-review-open',caseId+(kind==='return'?'|return':''),variant)
+    const action=(label,kind,variant,caseId)=>(built||autonomy)
+      ?btn(label,autonomy?'autonomy-review-open':'p5b-review-open',caseId+(kind==='return'?'|return':''),variant)
       :'<button class="btn '+variant+'" type="button" data-act="review-case" data-arg="'+
         esc(caseId)+'" data-p5-review="'+kind+'">'+label+'</button>';
-    const decisionBar=isAssigned(c)?'<div class="p5-case-decision" aria-label="Case decision"><div><b>'+esc(c.id)+'</b><small>'+
-      esc(c.owner)+'</small></div>'+action('Approve','approve','primary',c.id)+action('Return','return','',c.id)+'</div>':'';
-    return wrap(caseHeader+ribbon+sectionNav+'<div class="p5-detail-stack">'+detailBlock('case-summary',summary)+
+    const fixedActions=isAssigned(c)?(
+      window.phase7Operations?.ownsCase(c)?btn('Approve','ops-review-open',c.id,'primary')+
+        btn('Return','ops-review-open',c.id+'|return'):
+      window.phase7Budgets.ownsCase(c)?btn('Review decision','review-case',c.id,'primary'):
+        action('Approve','approve','primary',c.id)+action('Return','return','',c.id)+
+        (window.recordPreview?.canReject(c)?btn('Reject','reject-record-open',c.id,'danger'):'')
+    ):'';
+    const decisionBar=fixedActions?'<div class="p5-case-decision" aria-label="Case decision"><div><b>'+esc(c.id)+'</b><small>'+
+      esc(c.owner)+'</small></div>'+fixedActions+'</div>':'';
+    const content=ribbon+sectionNav+'<div class="p5-detail-stack">'+detailBlock('case-summary',summary)+
       detailBlock('case-approvals',decision)+detailBlock('case-evidence',evidence)+detailBlock('case-execution',execution)+
-      detailBlock('case-history',isAml||workflow?amlCaseActivity(c,runs):caseActivity(c,runs))+'</div>'+decisionBar);
+      detailBlock('case-history',isAml||workflow?amlCaseActivity(c,runs):caseActivity(c,runs))+'</div>';
+    return {title:c.name,reference:c.id,subtitle:branchName(c.branch),
+      body:wrap(panel?content:caseHeader+content+decisionBar),actions:fixedActions};
   }
+  function caseDetail(){return caseRecord(sub)?.body||cases();}
 
   document.addEventListener('click',event=>{
     const intent=event.target.closest('[data-p5-review]')?.dataset.p5Review;
@@ -1369,7 +1494,7 @@
         otherAttempts.length?'Retries remain visible as separate traces.':'');
   }
 
-  function runHeader(r,a,c){
+  function runHeader(r,a,c,{panel=false}={}){
     const back=detailBackLink('runs/'+(needsRunAttention(r)?'attention':'all'),'Agent Runs');
     const actions=(c?actionLink('Open case',r.stages?scopedUrl(cPath(c.id),caseLocation({run:r.id})):cPath(c.id)):'')+back;
     const ribbon='<div class="ops-record-ribbon">'+runState(r)+(r.stageLabel?badge(r.stageLabel,'gray'):'')+
@@ -1380,8 +1505,9 @@
     const menu='<nav class="p5-section-nav" aria-label="Run sections">'+[
       ['trace','Trace'],['io','Inputs & outputs'],['cost','Cost & versions']
     ].map(([id,label])=>link(label,detailSectionUrl(rPath(r.id,id),['stage','fromQueue','returnTo']))).join('')+'</nav>';
-    return header(r.id+' · '+(isRetry(r)?'Retry or replay':'First attempt'),'Execution '+r.id,
-      [a?.name,c?.name].filter(Boolean).join(' · ')||'Agent run',actions,'Activity')+ribbon+menu;
+    const intro=header(r.id+' · '+(isRetry(r)?'Retry or replay':'First attempt'),'Execution '+r.id,
+      [a?.name,c?.name].filter(Boolean).join(' · ')||'Agent run',actions,'Activity');
+    return (panel?'':intro)+ribbon+menu;
   }
   function runCosts(r,a,c,co){
     return counters([
@@ -1427,9 +1553,9 @@
       ['Supporting evidence',c?link('Open case evidence',cPath(c.id,'evidence')):'Unavailable']
     ]),'Review technical outputs and the recorded bank decision.')+'</div>';
   }
-  function runDetail(){
-    const r=allRuns().find(v=>v.id===sub);
-    if(!r)return runs();
+  function runRecord(id,{panel=false}={}){
+    const r=allRuns().find(v=>v.id===id);
+    if(!r)return null;
     const a=agent(r.agent), c=r.caseId?caseById(r.caseId):null, co=r.connector?connector(r.connector):null;
     const siblings=r.caseId?allRuns().filter(v=>v.caseId===r.caseId):[];
     const trace=r.builderDraftId?section('Execution timeline',r.builderTrace?.length?
@@ -1437,11 +1563,15 @@
         '</span><div><strong>'+esc(title)+'</strong><p>'+esc(detail)+'</p></div></li>').join('')+'</ol>':
         empty('No steps are recorded for this run.'),'Recorded '+esc(r.stageLabel||'builder')+' execution'):
       a&&c&&co?runTrace(r,c,a,co,siblings):section('Execution trace',empty('The source record for this run is unavailable.'));
-    return wrap(runHeader(r,a,c)+'<div class="p5-detail-stack">'+detailBlock('run-trace',trace)+
-      detailBlock('run-io',runInputsOutputs(r,a,c,co))+detailBlock('run-cost',runCosts(r,a,c,co))+'</div>');
+    const canReplay=Boolean(a&&c&&co&&!r.builderDraftId&&(r.stages?.length||['Failed','Blocked'].includes(technicalRunStatus(r))));
+    const replay=canReplay?btn(r.stages?.length?'Replay':'Retry','replay-info',r.id,'primary'):'';
+    return {title:a?.name||'Agent run',reference:r.id,subtitle:c?.name,
+      body:wrap(runHeader(r,a,c,{panel})+'<div class="p5-detail-stack">'+detailBlock('run-trace',trace)+
+        detailBlock('run-io',runInputsOutputs(r,a,c,co))+detailBlock('run-cost',runCosts(r,a,c,co))+'</div>'),actions:replay};
   }
+  function runDetail(){return runRecord(sub)?.body||runs();}
 
-  window.opsRework={cases,runs,caseDetail,runDetail,needsRunAttention};
+  window.opsRework={cases,runs,caseDetail,runDetail,caseRecord,runRecord,needsRunAttention};
 
 })();
 
@@ -1470,7 +1600,7 @@
     {id:'credit-memo',name:'Credit memo preparation',workspace:'credit',outcome:'Memos ready for credit team review',rate:.78,agentId:'a10',caseId:'FBC-1057',checks:'Credit evidence verified',weight:11},
     {id:'loan-readiness',name:'Loan file readiness',workspace:'credit',outcome:'Files ready for funding review',rate:.86,agentId:'a09',caseId:'FBC-1046',checks:'File completeness checked',weight:7},
     {id:'account-opening',name:'Account opening review',workspace:'service',outcome:'Identity checks completed',rate:.91,agentId:'a01',caseId:'FBC-1044',checks:'Identity evidence verified',weight:12},
-    {id:'customer-support',name:'Customer support resolution',workspace:'service',outcome:'Support requests resolved',rate:.81,agentId:'a04',caseId:'',checks:'Answer sources verified',weight:19},
+    {id:'customer-support',name:'Customer support resolution',workspace:'service',outcome:'Support requests resolved',rate:.81,agentId:'a05',caseId:'',checks:'Answer sources verified',weight:19},
     {id:'merchant-settlement',name:'Merchant settlement reconciliation',workspace:'payments',outcome:'Settlement exceptions reconciled',rate:.83,agentId:'a20',caseId:'FBC-1042',checks:'Batch totals reconciled',weight:14},
     {id:'payment-dispute',name:'Payment dispute review',workspace:'payments',outcome:'Dispute packs ready for review',rate:.76,agentId:'a21',caseId:'FBC-1043',checks:'Settlement evidence verified',weight:10},
     {id:'fraud-alert',name:'Fraud alert investigation',workspace:'risk',outcome:'Alerts triaged',rate:.87,agentId:'a28',caseId:'FBC-1061',checks:'Alert evidence verified',weight:11},
@@ -1633,9 +1763,9 @@
     return {id:'SHARED-'+row.date,date:row.date,time:row.time,kind:'platform',region:row.region,
       modelPaise:0,toolsPaise};
   });
-  const records = [...daily,...individual];
-  const latencyDelta = Math.round(1105-records.reduce((sum,row)=>sum+row.runs*row.latency,0)/totals(records,'runs'));
-  for (const row of records) {
+  const seedRecords = [...daily,...individual];
+  const latencyDelta = Math.round(1105-seedRecords.reduce((sum,row)=>sum+row.runs*row.latency,0)/totals(seedRecords,'runs'));
+  for (const row of seedRecords) {
     row.latency += latencyDelta;
     Object.freeze(row);
   }
@@ -1652,16 +1782,16 @@
         toolsPaise:scale(source.toolsPaise),checks:scale(source.checks),checksPassed:scale(source.checksPassed),
         outcomes:Math.floor(completed*workflowById[source.workflow].rate)};
       row.modelPaise=meterCharge(row);
-      records.push(Object.freeze(row));
+      seedRecords.push(Object.freeze(row));
     }
     if(dayIndex%2===0){
       const workflow=workflows[dayIndex%workflows.length];
       const row=eventRecord('MTR-'+(5900-dayIndex),workflow,modelNames[dayIndex%modelNames.length].id,regions[dayIndex%regions.length].id,date,'15:40:00',dayIndex);
-      records.push(Object.freeze(row));
+      seedRecords.push(Object.freeze(row));
     }
   }
-  records.push(...shared.map(Object.freeze));
-  Object.freeze(records);
+  seedRecords.push(...shared.map(Object.freeze));
+  const records=Object.freeze(window.phase7Budgets.withRetryCharges(window.phase6Data.rebalanceMeter(seedRecords),attributedAgent));
 
   function filterRecords(items, scope={}) {
     const {period,region,workspace,workflow,model}=scope;
@@ -1746,7 +1876,7 @@
  const numberField = (label,id,value,min,max,step) => '<label class="aop-field"><span>'+esc(label)+'</span><input id="'+id+'" type="number" inputmode="decimal" value="'+esc(value)+'" min="'+min+'" '+(max===null?'':'max="'+max+'" ')+'step="'+step+'"></label>';
  const choose = (id,value,choices) => choices.find(entry=>entry.id===id)?.name || value;
  const chartKey = p => p.get('chart')==='tokens'?'tokens':'spend';
- const tabs = [['','Spend'],['budget','Budget'],['workflows','Workflow usage'],['outcomes','Operating outcomes']];
+ const tabs = [['value','Value'],['spend','Spend'],['budget','Budget'],['workflows','Workflow usage'],['outcomes','Operating outcomes']];
  const commonScopes = ['branch','agent','workflow','region','workspace','model'];
  const budgetWindow = entries => {
   const month=getData().currentDate.slice(0,7);
@@ -1837,7 +1967,12 @@
   const names = {branch:'Function',agent:'Agent',region:'Region',workspace:'Workspace',workflow:'Workflow',model:'Model'};
   const activeScopes = commonScopes;
   const hasFilters = activeScopes.some(key=>Boolean(scoped[key]))||p.has('bucket');
-  return '<div class="aop-filters" aria-label="Report scope">'+activeScopes.map(key=>'<label class="aop-field"><span>'+names[key]+'</span><select aria-label="'+esc(names[key])+'" data-query="'+key+'" data-route="operations'+(view?'/'+view:'')+'">'+opt(entries[key],scoped[key]||(key==='period'?'mtd':''))+'</select></label>').join('')+(hasFilters?'<a class="aop-reset" href="#operations'+(view?'/'+view:'')+'">Reset filters</a>':'')+'</div>';
+  const route='operations/'+view;
+  return '<div class="aop-filters" aria-label="Report scope">'+activeScopes.map(key=>key==='agent'?
+   window.renderAgentPicker(meterAgents().filter(a=>!scoped.branch||a.branch===scoped.branch||a.id===scoped.agent),scoped.agent,route):
+   '<label class="aop-field"><span>'+names[key]+'</span><select aria-label="'+esc(names[key])+'" data-query="'+key+
+    '" data-route="'+route+'">'+opt(entries[key],scoped[key]||'')+'</select></label>').join('')+
+   (hasFilters?link('Reset filters',route):'')+'</div>';
  }
  function dailyChart(rows,p){
   if(!rows.length)return empty('No usage matches these filters.');
@@ -1854,10 +1989,10 @@
  }
  function usage(entries,state,p){
   const rows=getScope(entries,p), s=getData().summarize(rows), mode=chartKey(p);
-  const controls='<div class="aop-chart-switch" aria-label="Chart measure">'+[['spend','Spend'],['tokens','Tokens']].map(([key,txt])=>'<a href="#'+esc(URL('',p,{chart:key==='tokens'?key:null}))+'" '+(key===mode?'aria-current="true"':'')+'>'+txt+'</a>').join('')+'</div>';
+  const controls='<div class="aop-chart-switch" aria-label="Chart measure">'+[['spend','Spend'],['tokens','Tokens']].map(([key,txt])=>'<a href="#'+esc(URL('spend',p,{chart:key==='tokens'?key:null}))+'" '+(key===mode?'aria-current="true"':'')+'>'+txt+'</a>').join('')+'</div>';
   const estimate=estimatedRunScope(p);
   const extraScopes=['workflow','model','region','workspace'].some(key=>p.get(key));
-  return filters('',p)+tiles([
+  return window.phase6Value.layers(reportingWindow(p),readScope(p))+filters('spend',p)+tiles([
    ['All AI usage spend',money(s.spendPaise,true),s.pricedRecords?money(s.modelPaise,true)+' model · '+money(s.toolsPaise,true)+' tools and compute':'No priced records in scope','Wallet','','operations/allocation'+(p.size?'?'+p:'')],
    ['Tokens processed',compactTokens(s.tokens),compactTokens(s.cached)+' cached input','Cpu',''],
    ['All AI requests',n(s.runs),n(s.completed)+' completed · '+n(s.incomplete)+' incomplete','Activity','mint'],
@@ -1868,7 +2003,7 @@
     (extraScopes?' Period, function and agent filters apply to the estimate.':'')+'</p>'+
     actionLink('Inspect Agent Runs',usageRunPath(p))+'</aside>'+
    card(mode==='spend'?'Daily AI spend':'Daily tokens processed',dailyChart(rows,p),controls+btn(icon('Download')+' Export usage CSV','aiops-csv','','aop-secondary'))+
-   spendBreakdown(rows,p)+
+   spendBreakdown(rows,p)+window.phase7Budgets.chargebackView(entries)+
    '<div id="spend-exceptions">'+exceptions(entries,state,p)+'</div>'+
    '<div id="spend-record-source">'+card('Run and charge records','<p>Open Agent Runs to inspect execution activity for this period. The usage CSV includes charge records and their accounting scope.</p>',
       actionLink('Open Agent Runs',usageRunPath(p))+btn(icon('Download')+' Export usage CSV','aiops-csv','','aop-secondary'))+'</div>';
@@ -1878,7 +2013,7 @@
   const b=budgetDetail(entries,state), status=b.review?pill('Review','amber'):pill('Within limits','mint');
   const month=budgetMonthLabel(), period=reportingWindow(p);
   const selected=getData().summarize(getData().filterRecords(entries,period));
-  const comparison=URL('',new URLSearchParams(),{from:b.bounds.from,through:b.bounds.through});
+  const comparison=URL('spend',new URLSearchParams(),{from:b.bounds.from,through:b.bounds.through});
   const evaluationButton=btn(icon('FlaskConical')+' Record evaluation','aiops-evaluate','','primary');
   const reason=b.variance>0?money(b.variance)+' projected overage':money(Math.abs(b.variance))+' projected headroom';
   return '<p class="aop-caption">'+esc(budgetScopeLabel(b.bounds.through))+'</p>'+tiles([
@@ -1892,9 +2027,9 @@
    '<div class="aop-two">'+card(month+' budget','<div class="aop-progress-label"><span>Budget utilised</span><strong>'+DEC.format(b.utilisation)+'%</strong></div><progress aria-label="Budget utilised" value="'+Math.min(100,b.utilisation)+'" max="100" class="'+(b.review?'review':'')+'"></progress>'+facts([
     ['Spend alert',DEC.format(b.limits.alert)+'%'],['Forecast variance',money(b.variance)],
     ['Forecast basis',n(b.bounds.observedDays)+' observed days of '+n(b.bounds.monthDays)+' calendar days']
-   ])+btn('Edit budget controls','aiops-budget','','aop-secondary'),status)+card('Evaluation allowance',facts([
+   ])+(presenterPerson().role==='Bank admin'?btn('Edit budget controls','aiops-budget','','aop-secondary'):''),status)+card('Evaluation allowance',facts([
     ['Monthly allowance',money(b.limits.allowance)],['Spend to date',money(b.evaluationSpend,true)],['Available to spend',money(b.remaining,true)]
-   ])+evaluationButton)+'</div>';
+   ])+evaluationButton)+'</div>'+window.phase7Budgets.budgetView(entries,p);
  }
  function workflowUsage(entries,p){
   const groups=getData().byWorkflow(getScope(entries,p).filter(row=>row.workflow));
@@ -1950,7 +2085,7 @@
    const values=totals.map(([id,result])=>{
     const changes=id==='unallocated'&&filter==='agent'?{branch:'unallocated',agent:null}:{[filter]:id};
     if(filter==='branch')changes.agent=null;
-    return [link(esc(labelOf(id)),URL('',p,changes)),n(result.runs),money(result.spendPaise,true)];
+    return [link(esc(labelOf(id)),URL('spend',p,changes)),n(result.runs),money(result.spendPaise,true)];
    });
    const columns=[label,'Requests','Metered spend'];
    return card('Spend by '+label.toLowerCase(),
@@ -1961,11 +2096,14 @@
  }
  function render({sub,params,state}){
   const entries=getEntries(state), p=params||new URLSearchParams();
-  const view=['budget','workflows','outcomes'].includes(sub)?sub:'';
+  const value=window.phase6Value;
+  const scope=readScope(p), reportPeriod=reportingWindow(p);
+  const view=sub===''?(value.summary(reportPeriod,scope).hasData?'value':'spend'):
+   ['value','budget','workflows','outcomes'].includes(sub)?sub:'spend';
   const total=getData().summarize(getScope(entries,p));
-  const exceptionAction=view===''?actionLink(n(total.exceptions)+' metered exceptions',URL('exceptions',p)):'';
-  const bodies={budget:()=>budget(entries,state,p),workflows:()=>workflowUsage(entries,p),outcomes:()=>outcomes(entries,p),
-   '':()=>usage(entries,state,p)};
+  const exceptionAction=view==='spend'?actionLink(n(total.exceptions)+' metered exceptions',URL('exceptions',p)):'';
+  const bodies={value:()=>filters('value',p)+value.render(reportPeriod,scope),budget:()=>budget(entries,state,p),
+   workflows:()=>workflowUsage(entries,p),outcomes:()=>outcomes(entries,p),spend:()=>usage(entries,state,p)};
   return '<div class="aop-workspace"><header class="aop-header"><h1>Usage &amp; Cost</h1><div class="aop-header-actions">'+
    actionLink('Open Agent Runs',usageRunPath(p))+exceptionAction+'</div></header>'+viewTabs(view,p)+bodies[view]()+'</div>';
  }
@@ -1980,12 +2118,14 @@
   setTimeout(()=>window.URL.revokeObjectURL(url),1000);
  }
  function editBudget(ctx){
+  if(presenterPerson().role!=='Bank admin')return {toast:'Only the bank admin can edit budget caps.'};
   const b=getBudget(ctx.state);
   return {title:'Edit budget controls',body:'<div class="aop-editor">'+numberField('Monthly cap · ₹','aop-cap',b.cap/100,1,null,.01)+numberField('Spend alert · %','aop-alert',b.alert,1,100,1)+numberField('Evaluation allowance · ₹','aop-allowance',b.allowance/100,0,null,.01)+'<p class="aop-error" id="aop-error" role="alert"></p><div class="actions">'+btn('Save budget','aiops-save-budget','','primary')+btn('Cancel','close-dialog')+'</div></div>'};
  }
  function setError(message){document.getElementById('aop-error').textContent=message;}
  function closeWith(message){document.getElementById('detail-dialog').close();toast(message);}
  function saveBudget(ctx){
+  if(presenterPerson().role!=='Bank admin')return {close:true,toast:'Only the bank admin can edit budget caps.'};
   const [cap,alert,allowance]=['aop-cap','aop-alert','aop-allowance'].map(id=>document.getElementById(id));
   if(![cap,alert,allowance].every(el=>el&&el.validity.valid&&el.value.trim()!=='')) {
    setError('Enter a positive cap, an alert from 1% to 100%, and an allowance of zero or more.');return;
@@ -1993,6 +2133,7 @@
   const capPaise=Math.round(cap.valueAsNumber*100), allowancePaise=Math.round(allowance.valueAsNumber*100);
   if(!Number.isSafeInteger(capPaise)||!Number.isSafeInteger(allowancePaise)){setError('Enter a smaller cap or allowance.');return;}
   stateOrCreate(ctx.state).budget={cap:capPaise,alert:alert.valueAsNumber,allowance:allowancePaise};
+  audit('Bank budget updated','Usage & Cost',money(capPaise,true)+' cap · '+n(alert.valueAsNumber)+'% alert · '+money(allowancePaise,true)+' evaluation allowance.');
   closeWith('Budget controls saved.');
  }
  function evaluationDialog(ctx){
@@ -2092,6 +2233,10 @@
   const checks=[];
   function check(label,status,detail){checks.push({label,status,detail})}
   function result(status,reason){return {status,reason,checks,request:request.label,requestId,reference:assistant.reference,grant:grant?.id||null};}
+  if(id!=='bank'&&window.phase7Operations?.holdsMcp()){
+   check('Customer MCP access','Failed','Customer MCP tools are stopped by an emergency control.');
+   return result('Denied','Customer MCP tools are stopped.');
+  }
   if(assistant.status==='Review required'){
    check('Agent identity','Review required','Issuer review must be completed before the assistant can call bank tools.');
    return result('Review required','Access blocked pending issuer verification.');
@@ -2348,7 +2493,6 @@
   const mobile = matchMedia('(max-width: 767px)');
   const recordsWorkspaces = new Set(['overview','cases', 'case', 'runs', 'run', 'marketplace', 'agent', 'integrations', 'connector', 'governance', 'infra', 'operations', 'function']);
   const expandedFilters = new Set();
-  let categoriesExpanded = false;
 
   function disclosure(label, expanded, target, visualDetail, onToggle) {
     const control = document.createElement('button');
@@ -2428,23 +2572,9 @@
     actions.prepend(jump);
   }
 
-  function catalogueCategories(root) {
-    const nav = root.querySelector('.mr-categories');
-    if (!nav) return;
-    nav.id = 'mobile-catalogue-categories';
-    const active = nav.querySelector('[aria-current="page"] > span')?.textContent.trim() || 'All banking functions';
-    const control = disclosure('Banking functions', categoriesExpanded, nav,
-      active, open => { categoriesExpanded = open; });
-    control.classList.add('mobile-catalogue-disclosure');
-    nav.before(control);
-    nav.addEventListener('click', event => {
-      if (mobile.matches && event.target.closest('.mr-category')) categoriesExpanded = false;
-    });
-  }
-
   function showSelectedTab(root) {
     if (!mobile.matches) return;
-    for (const strip of root.querySelectorAll('.ops-queue-tabs, .pv-tabs, .aop-tabs, .ops-workspace .tabs, .mr-workspace .tabs')) {
+    for (const strip of root.querySelectorAll('.ops-queue-tabs, .pv-tabs, .aop-tabs, .bank-function-sections, .ops-workspace .tabs, .mr-workspace .tabs')) {
       const selected = strip.querySelector('[aria-current="page"], .pv-tab-active');
       if (!selected || strip.scrollWidth <= strip.clientWidth) continue;
       const bounds = strip.getBoundingClientRect();
@@ -2460,7 +2590,6 @@
     root.classList.toggle('mobile-structured-records', recordsWorkspaces.has(workspace));
     recordCards(root);
     if (workspace === 'cases' || workspace === 'runs') queueControls(root, workspace);
-    if (workspace === 'marketplace') catalogueCategories(root);
     showSelectedTab(root);
   };
 })();

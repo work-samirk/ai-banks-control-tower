@@ -1,0 +1,100 @@
+#record-preview-dialog {
+  z-index: 11;
+  width: min(720px, 92vw);
+  max-width: none;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  background: var(--surface-2);
+}
+#record-preview-dialog .record-preview-heading {
+  align-items: flex-start;
+  justify-content: flex-start;
+  background: var(--surface);
+  padding: 18px 22px;
+}
+.p7-record-identity { flex: 1; min-width: 0; }
+.p7-record-identity > p { margin-top: 4px; overflow-wrap: anywhere; color: var(--text-muted); }
+.p7-record-tools { display: flex; gap: 8px; flex: none; }
+#record-preview-dialog .record-preview-heading .icon-only {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+#record-preview-dialog .record-preview-content {
+  padding: 16px 22px 20px;
+  min-width: 0;
+  overflow: auto;
+}
+.record-preview-content .grid,
+.record-preview-content .ops-split,
+.record-preview-content .p5-detail-stack,
+.record-preview-content .mr-workspace,
+.record-preview-content .ops-workspace { min-width: 0; }
+.record-preview-content .ops-split,
+.record-preview-content .wide-narrow { grid-template-columns: minmax(0, 1fr); }
+.record-preview-content .grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.record-preview-content .table-wrap { max-width: 100%; }
+.record-preview-content .p5-section-nav {
+  position: static;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-block: 12px 16px;
+}
+.record-preview-content .p5-section-nav > a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 38px;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--control-radius);
+  background: var(--surface);
+  color: var(--navy);
+  font-weight: 650;
+  line-height: 1.25;
+}
+.record-preview-content .p5-section-nav > a:hover {
+  background: var(--chip-info);
+  color: var(--accent);
+}
+.record-preview-content .ops-record-ribbon { margin: 0 0 10px; }
+.record-preview-content .p7-record-description { margin-block: 0 14px; }
+.record-preview-content .p5-detail-section { scroll-margin-top: 10px; }
+#record-preview-dialog .record-preview-actions { justify-content: flex-end; }
+body:has(#record-preview-dialog[open]):not([data-phone-record]) { overflow: visible; }
+
+#main-content .p7-catalog-layout { grid-template-columns: 222px minmax(0, 1fr); }
+#main-content .p7-catalog-layout .mr-categories {
+  top: 78px;
+  max-height: calc(100dvh - 96px);
+  overflow: auto;
+}
+.mr-catalogue-phone-filter { display: none; }
+
+@media (max-width: 767px) {
+  #record-preview-dialog { width: 100%; }
+  #record-preview-dialog .record-preview-heading,
+  #record-preview-dialog .record-preview-content,
+  #record-preview-dialog .record-preview-actions { padding-inline: 12px; }
+  #record-preview-dialog .record-preview-heading { padding-top: max(12px, env(safe-area-inset-top)); }
+  #record-preview-dialog .record-preview-heading h2 { font-size: 21px; }
+  .p7-record-tools { gap: 4px; }
+  #record-preview-dialog .record-preview-heading .icon-only { min-width: 40px; min-height: 44px; }
+  #record-preview-dialog .record-preview-actions .btn { flex: 1; min-height: 44px; }
+  .record-preview-content .p5-section-nav > a { min-height: 44px; }
+  .record-preview-content .grid-2 { grid-template-columns: minmax(0, 1fr); }
+  #main-content .p7-catalog-layout { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  #main-content .p7-catalog-layout .mr-categories { display: none; }
+  .mr-catalogue-phone-filter {
+    display: grid;
+    min-width: 0;
+    gap: 5px;
+    font-size: 13px;
+    font-weight: 600;
+  }
+  .mr-catalogue-phone-filter select { width: 100%; min-width: 0; min-height: 44px; }
+}
+
+@media print {
+  #record-preview-dialog[open] { display: none; }
+}
