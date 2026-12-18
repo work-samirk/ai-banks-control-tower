@@ -101,7 +101,7 @@
   const routeURL = (route, scope) => route + '?' + new URLSearchParams(scope);
   const dateBookmark = bounds => bounds.end > bounds.start ?
     {from:reportDate(bounds.start),through:reportDate(bounds.end - 1)} : {};
-  const caseReference = value => value.match(/\bfbc-\d+\b/i)?.[0].toUpperCase();
+  const caseReference = value => value.match(/\bfbc-[bt]?\d+(?:-\d+)?\b/i)?.[0].toUpperCase();
   const pickCase = (ctx, input, context) => {
     const pool = collection(ctx, 'cases');
     const explicit = caseReference(input);
@@ -167,12 +167,10 @@
     const week = {start:end - 7 * day,end};
     const asksWeek = /\bweek\b|(?:seven|7) days/.test(input);
     const bounds = asksWeek ? week : reportingWindow(ctx.params);
-    const monthlyBounds = {start:reportDayStart(meter.currentDate.slice(0,7) + '-01'),end:reportDayStart(meter.currentDate) + day};
     const rows = meter.entries(ctx.state);
     const totals = meter.summarize(meter.filterRecords(rows,bounds));
-    const monthly = meter.summarize(meter.filterRecords(rows,{period:'mtd'}));
-    const settings = {cap:17500000,alert:80,...ctx.state.aiOperations?.budget};
-    const forecast = Math.round(monthly.spendPaise * 31 / meter.reportingDays);
+    const budget = window.aiOpsViews.budgetSummary(ctx.state);
+    const {bounds:monthlyBounds,totals:monthly,limits:settings,forecast} = budget;
     const latestMetered = meter.filterRecords(rows,bounds).map(row => row.date).sort().at(-1);
     const coverage = totals.unpricedRecords ? ' ' + plural(totals.unpricedRecords,'meter record') + ' still lack charges.' : '';
     const meterWindow = reportingLabel(bounds);
@@ -195,7 +193,7 @@
   }
 
   function overdueReply(ctx, context) {
-    const person = presenterPerson(ctx.state.role);
+    const person = presenterPerson();
     const isReviewer = ctx.state.role === 'Operations reviewer' || ctx.state.role === 'Technology operator';
     const functionId = context.kind === 'function' ? context.ref : ctx.params?.get?.('branch');
     const selectedFunction = collection(ctx,'branches').find(row => row.id === functionId);

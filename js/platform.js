@@ -11,15 +11,19 @@
   };
   const risk = value => /fail|degrad|blocked|timeout|unknown|error/i.test(String(value));
   const good = value => /healthy|ready|connected|available/i.test(String(value)) && !/unavailable|not connected/i.test(String(value));
-  const successful = value => /complete|verified|success/i.test(String(value));
+  const successful = value => /complete|verified|success|recovered|acknowledged|closed|stopped/i.test(String(value));
 
 
   const integrationTabs = [
-    ['health','Health'], ['systems','Systems'], ['deliveries','Delivery queue'], ['mcp','Bank MCP tools']
+    ['systems','Systems & health'], ['deliveries','Delivery failures'], ['mcp','Bank MCP tools'],
+    ['channels','Channels & providers'], ['lab','Customer Journey Lab']
   ];
-  const systemPages = {
-    systems:'System inventory', channels:'Bank & merchant channels', providers:'Provider assessment'
-  };
+  const governanceTabs = [
+    ['trust','Agent Trust Registry'], ['policies','Policies & approvals'], ['evaluations','Evaluations'],
+    ['regulatory','Regulatory reporting'], ['grants','Customer consent'], ['incidents','Fraud & risk'], ['audit','Audit']
+  ];
+  const modelTabs = [['overview','Model operations'], ['models','Model registry']];
+
   const providerEntries = [
     ['Pine Labs Online (Plural)','Documented interface','Payment, refund and settlement records for eligible merchants.','Confirm the bank’s acquiring role, merchant portfolio and settlement file entitlements.'],
     ['Pine Labs In-store and Plutus Smart','Reuse candidate','Terminal references, receipts and merchant transaction evidence.','Confirm the field-level evidence contract and permitted merchant scope.'],
@@ -72,14 +76,44 @@
     return state[key];
   }
   function audit(ctx, action, target, detail) {
-    ensureArray(ctx.state,'audit').unshift({at:new Date().toISOString(),action,target,detail,actor:presenterPerson(ctx.state.role).name,role:ctx.state.role});
+    ensureArray(ctx.state,'audit').unshift({at:new Date().toISOString(),action,target,detail,actor:presenterPerson().name,role:ctx.state.role});
   }
   function records(ctx) {
     return Array.isArray(ctx.connectors) ? ctx.connectors : [];
   }
-  function delays(ctx) {
-    const exceptions = (ctx.runs || []).filter(isTechnicalException);
-    return [...new Map(exceptions.map(run=>[run.id,run])).values()];
+  const receiptGaps = [
+    ['FBC-1050','Service recovery acknowledgement'],
+    ['FBC-1054','Payout acknowledgement'],
+    ['FBC-1063','Processor consent acknowledgement']
+  ];
+
+  function deliveryRecords(ctx) {
+    const inWindow = reportingWindow(ctx.params);
+    const runs = ctx.runs || [];
+    const caseIndex = new Map((ctx.cases || []).map(c=>[c.id,c]));
+    const receipts = receiptGaps.flatMap(([caseId,title])=>{
+      const bankCase = caseIndex.get(caseId);
+      const matching = runs.filter(run=>run.caseId===caseId);
+      if(!bankCase || (!matching.length && !inReportingWindow(bankCase.at,inWindow)))return [];
+      const isClosed = bankCase.status==='Resolved';
+      return [{id:'DEL-'+caseId.slice(4),label:title,caseId,connector:bankCase.connector,
+        at:matching[0]?.at ?? bankCase.at,runId:matching[0]?.id,status:isClosed?'Acknowledged':'Missing acknowledgement'}];
+    });
+    const attempts = runs.flatMap(run=>{
+      const stage = run.stages?.find(event=>event.connector && /fail|error|timed out/i.test(event.status));
+      if(!stage)return [];
+      const recovered = runs.some(other=>other.caseId===run.caseId && other.at>run.at &&
+        other.stages?.some(event=>event.connector===stage.connector && event.status==='Completed'));
+      return [{id:'DEL-'+run.id.slice(4),label:stage.title || stage.label || stage.name || 'Bank request could not be delivered',
+        caseId:run.caseId,connector:stage.connector,at:run.at,runId:run.id,
+        status:recovered?'Recovered':'Delivery failed'}];
+    });
+    return [...receipts,...attempts].sort((a,b)=>b.at-a.at);
+  }
+
+  function integrationAttention(ctx) {
+    const count = records(ctx).filter(c=>risk(c.health)).length;
+    return {count,href:'integrations/systems?systemStatus=watch&systemGroup=all'};
   }
   function findConnector(ctx, id) {
     return records(ctx).find(item => String(item.id) === String(id) || item.name === id);
@@ -97,6 +131,13 @@
   ];
   const runCase = (ctx, run) => (ctx.cases || []).find(item=>item.id===run.caseId);
   const agentsFor = (ctx, connectorId) => (ctx.agents || []).filter(agent=>agent.dependencies?.includes(connectorId));
+  const builderTools = (ctx, connectorId) => window.phase5Builder?.toolsFor?.(connectorId,ctx) || [];
+  function builderToolNotes(ctx, connectorId) {
+    const items=builderTools(ctx,connectorId);
+    return items.length?'<div class="pv-build-tools"><small>Tools used by bank-built agents</small><ul>'+
+      items.map(item=>'<li>'+ctx.esc(item.name)+' '+tone(ctx,item.level||'Look up','blue')+
+        ' · '+ctx.link(ctx.esc(item.agentName || item.agentId),'agent/'+item.agentId)+'</li>').join('')+'</ul></div>':'';
+  }
 
   function titleJump(ctx, label, route) {
     return '<span class="pv-jump">'+ctx.link(ctx.esc(label),route)+ctx.icon('ArrowRight')+'</span>';
@@ -112,112 +153,84 @@
   function metrics(ctx, tiles) {
     return '<div class="pv-metrics">'+tiles.map(tile=>metricTile(ctx,tile)).join('')+'</div>';
   }
-  function listItem(ctx, title, detail, label, route, icon) {
-    return '<article class="pv-signal"><span class="pv-signal-icon">'+ctx.icon(icon)+'</span><div>'+ctx.link(ctx.esc(title),route)+'<small>'+ctx.esc(detail)+'</small></div><div class="pv-signal-status">'+stateLabel(ctx,label)+'</div></article>';
-  }
   function moduleRows(ctx, descriptors) {
     return '<div class="pv-module-rows">'+descriptors.map(([title,detail,owner,route,icon])=>'<article><span class="pv-module-icon">'+ctx.icon(icon)+'</span><div><h3>'+ctx.link(ctx.esc(title),route)+'</h3><p>'+ctx.esc(detail)+'</p></div><small>'+ctx.esc(owner)+'</small>'+titleJump(ctx,'Open',route)+'</article>').join('')+'</div>';
   }
-  function connectedSystemRow(ctx, c) {
-    const dependencies = agentsFor(ctx,c.id);
-    return '<article class="pv-system"><div class="pv-system-main"><span class="pv-system-icon">'+ctx.icon(/core|customer|ledger/i.test(c.name)?'Landmark':'Database')+'</span><div><h3>'+connectorLink(ctx,c.id)+'</h3><p>'+ctx.esc(c.summary || 'Bank system contract to validate.')+'</p></div>'+stateLabel(ctx,c.health)+'</div>'+
-      '<dl><div><dt>Owner</dt><dd>'+ctx.esc(c.owner || 'Bank technology')+'</dd></div><div><dt>Data scope</dt><dd>'+ctx.esc(c.read || 'To confirm')+'</dd></div><div><dt>Write boundary</dt><dd>'+ctx.esc(c.write || 'To confirm')+'</dd></div></dl>'+
-      '<div class="pv-system-foot"><div class="pv-agent-links">'+dependencies.slice(0,2).map(agent=>ctx.link(ctx.esc(agent.name),'agent/'+agent.id)).join('')+'</div><div class="pv-actions">'+
-      ctx.btn(dependencies.length+' dependent agents','connector-agents',c.id)+ctx.btn('Test connection','integration-test',c.id)+'</div></div></article>';
-  }
-  function integrationOverview(ctx) {
+  function integrationSummary(ctx) {
     const systems = records(ctx);
-    const degraded = systems.filter(c=>risk(c.health));
-    const pending = systems.filter(c=>!good(c.health)&&!risk(c.health));
-    const connected = systems.filter(c=>good(c.health)).length;
-    const affected = new Set(degraded.flatMap(c=>agentsFor(ctx,c.id).map(agent=>agent.id))).size;
-    const issueRuns = delays(ctx).filter(r=>r.connector);
-
-    return featureIntro(ctx,'Connection overview','Review the bank records each agent reads, actions it can request and the receipts that confirm an outcome.',[
-      ['Browse bank systems','integrations/systems'],['Open Bank MCP tools','integrations/mcp']])+
-      metrics(ctx,[
-        ['Connector families',count.format(systems.length),'Mapped to the 49-agent catalogue','Database','integrations/systems'],
-        ['Healthy connections',count.format(connected),'Passed the latest connection check','CircleCheck','integrations/health'],
-        ['Pending bank access',count.format(pending.length),'Connector scopes still to validate','KeyRound','integrations/systems'],
-        ['Degraded dependencies',count.format(affected)+' agents',count.format(degraded.length)+' affected connector families','TriangleAlert','integrations/deliveries'],
-      ])+
-      grid(
-        ctx.section('Connection attention queue','<div class="pv-signals">'+degraded.map(c=>listItem(ctx,c.name,agentsFor(ctx,c.id).length+' dependent agents · '+(c.owner || 'Bank technology'),c.health,'connector/'+c.id,'Activity')).join('')+
-        issueRuns.slice(0,3).map(r=>listItem(ctx,runCase(ctx,r)?.name || r.id,r.id+' · '+(findConnector(ctx,r.connector)?.name || 'Bank interface'),r.status,'run/'+r.id,'ListChecks')).join('')+
-        (!degraded.length && !issueRuns.length?plain(ctx,'No connection exceptions.'):'' )+'</div>',
-        'Degraded systems and recent runs with delivery evidence',titleJump(ctx,'Delivery queue','integrations/deliveries'))+
-        ctx.section('Connection coverage','<div class="pv-coverage">'+connectorGroups.map(group=>{
-          const rows=systems.filter(c=>group.members.includes(c.id));
-          const healthy=rows.filter(c=>good(c.health)).length;
-          return '<div><div><strong>'+ctx.esc(group.name)+'</strong><small>'+healthy+' of '+rows.length+' healthy</small></div><div class="pv-bar-rail"><i style="width:'+percent(healthy,rows.length)+'"></i></div></div>';
-        }).join('')+'</div>','Health by connector family',titleJump(ctx,'All systems','integrations/systems')), '2')+
-      ctx.section('Connection workspaces',moduleRows(ctx,[
-        ['Bank systems','Review source records, write scope and every dependent agent.','Bank engineering','integrations/systems','Database'],
-        ['Connection health','Inspect test latency, the bank owner and recent system status.','Integration operations','integrations/health','Activity'],
-        ['Bank MCP','Compare internal tools with customer-scoped tools that require a valid grant.','Digital banking','integrations/mcp','PlugZap'],
-        ['Provider assessment','Review whether each provider interface is documented, a reuse candidate or pending bank access.','Partner engineering','integrations/providers','Handshake']
-      ]));
+    const activeFailures = deliveryRecords(ctx).filter(item=>!['Acknowledged','Recovered'].includes(item.status));
+    return '<div class="pv-control-summary p5-integration-summary" aria-label="Bank connection summary">'+
+      [['Healthy connections',systems.filter(c=>good(c.health)).length,'systems?systemStatus=healthy&amp;systemGroup=all'],
+       ['Pending bank access',systems.filter(c=>!good(c.health)&&!risk(c.health)).length,'systems?systemStatus=pending&amp;systemGroup=all'],
+       ['Degraded systems',systems.filter(c=>risk(c.health)).length,'systems?systemStatus=watch&amp;systemGroup=all'],
+       ['Open delivery failures',activeFailures.length,'deliveries?deliveryStatus=open']]
+        .map(([label,value,href])=>'<a href="#integrations/'+href+'"><span>'+ctx.esc(label)+'</span><strong>'+
+          ctx.esc(count.format(value))+'</strong></a>').join('')+'</div>';
   }
   function systems(ctx) {
     const full = records(ctx);
-    const filter = ctx.state.pvConnectorFilter || 'all';
-    const group = ctx.state.pvConnectorGroup || 'all';
-    const choices = [['all','All statuses'],['healthy','Healthy'],['watch','Needs attention'],['pending','Pending bank access']];
-    const shown = full.filter(c=>filter==='all'||(filter==='healthy'?good(c.health):filter==='watch'?risk(c.health):!good(c.health)&&!risk(c.health)));
-    const selectedGroups = connectorGroups.filter(g=>group==='all'||group===g.name);
-    const countShown = shown.filter(c=>selectedGroups.some(g=>g.members.includes(c.id))).length;
-    return ctx.section('System inventory',
-      '<div class="pv-inventory-head"><div class="pv-actions pv-filter-bar">'+choices.map(([key,label])=>ctx.btn(label,'connector-filter',key,filter===key?'primary':'')).join('')+'</div><small>'+countShown+' systems shown</small></div>'+
-      '<div class="pv-group-filter" aria-label="Connector groups">'+[['all','All groups'],...connectorGroups.map(g=>[g.name,g.name])].map(([value,label])=>ctx.btn(ctx.esc(label),'connector-group',value,group===value?'primary':'')).join('')+'</div>'+
-      (countShown?selectedGroups.map(g=>{
-        const items=shown.filter(c=>g.members.includes(c.id));
-        return items.length?'<section class="pv-system-group"><header><span class="pv-system-icon">'+ctx.icon(g.icon)+'</span><div><h3>'+ctx.esc(g.name)+'</h3><p>'+ctx.esc(g.detail)+'</p></div><span>'+items.length+' systems</span></header><div class="pv-system-list">'+items.map(c=>connectedSystemRow(ctx,c)).join('')+'</div></section>':'';
-      }).join(''):plain(ctx,'No connector families match the selected filters.')),
-      'Select a connection to inspect bank records, allowed writes and dependent workflows.');
-  }
-  function connectionHealth(ctx) {
-    const connectors = records(ctx);
-    const current = ctx.state.pvHealth || 'all';
-    const labels = [['all','All connectors'],['watch','Degraded'],['pending','Pending access'],['healthy','Healthy']];
-    const visible = connectors.filter(c=>current==='all'||(current==='watch'?risk(c.health):current==='pending'?!good(c.health)&&!risk(c.health):good(c.health)));
-    const lines = visible.map(c=>{
-      const recent=(ctx.runs||[]).filter(r=>r.connector===c.id);
-      return [connectorLink(ctx,c.id),stateLabel(ctx,c.health),ctx.esc(c.owner || 'Bank technology'),ctx.esc(c.ago || 'Awaiting test'),
-        elapsed(num(c.latency)),recent.length?ctx.link(count.format(recent.length)+' linked runs','connector/'+c.id+'/activity'):'Unavailable',
-        ctx.btn('Test connection','integration-test',c.id)];
-    });
-    return metrics(ctx,[
-      ['Healthy connections',count.format(connectors.filter(c=>good(c.health)).length),'Passed the latest read check','CircleCheck','integrations/systems'],
-      ['Degraded connections',count.format(connectors.filter(c=>risk(c.health)).length),'Review linked runs for recovery context','Activity','integrations/deliveries'],
-      ['Pending bank access',count.format(connectors.filter(c=>!risk(c.health)&&!good(c.health)).length),'Bank owner must confirm scope','KeyRound','integrations/systems'],
-      ['Delivery evidence',count.format(delays(ctx).length),'Failed or blocked runs in the window','ClipboardList','integrations/deliveries'],
-    ])+ctx.section('Connection checks','<div class="pv-actions pv-filter-bar">'+labels.map(([key,label])=>ctx.btn(label,'health-filter',key,current===key?'primary':'')).join('')+'</div>'+
-      (lines.length?ctx.table(['System','Status','Bank owner','Last contact','Response time','Observed runs',''],lines):plain(ctx,'No connections match this status.')),
-      'Tests log read access and response time in the audit trail.');
+    const choices = [['all','All statuses'],['healthy','Healthy'],['watch','Degraded'],['pending','Pending bank access']];
+    const requested = ctx.params.get('systemStatus') || ctx.state.pvConnectorFilter;
+    const filter = choices.some(([value])=>value===requested)?requested:'all';
+    const group = ctx.params.get('systemGroup') || ctx.state.pvConnectorGroup || 'all';
+    const groups = connectorGroups.filter(item=>group==='all'||group===item.name);
+    const bankFunction = ctx.branches.find(item=>item.id===ctx.params.get('branch'));
+    const functionSystems = bankFunction?new Set((ctx.agents||[])
+      .filter(agent=>agent.branch===bankFunction.id).flatMap(agent=>agent.dependencies||[])):null;
+    const visible = full.filter(c=>(!functionSystems||functionSystems.has(c.id))&&groups.some(g=>g.members.includes(c.id))&&
+      (filter==='all'||(filter==='healthy'?good(c.health):filter==='watch'?risk(c.health):!good(c.health)&&!risk(c.health))));
+    const routeFor = changes => {
+      const query = new URLSearchParams(ctx.params);
+      for(const [key,value] of Object.entries(changes))query.set(key,value);
+      return ctx.esc('integrations/systems?'+query);
+    };
+    const rows = visible.map(c=>[
+      connectorLink(ctx,c.id)+'<br><small>'+ctx.esc(c.id.toUpperCase())+'</small>',stateLabel(ctx,c.health),
+      ctx.esc(c.owner || 'Bank technology'),ctx.esc(c.ago || 'Awaiting check'),elapsed(num(c.latency)),
+      ctx.link(count.format(agentsFor(ctx,c.id).length)+' agents','connector/'+c.id+'/agents'),
+      ctx.btn('Run check','integration-test',c.id)+builderToolNotes(ctx,c.id)
+    ]);
+    return ctx.section('Connection checks',
+      '<div class="pv-inventory-head"><div class="pv-actions pv-filter-bar">'+choices.map(([value,label])=>
+        '<a class="btn '+(filter===value?'primary':'')+'" href="#'+routeFor({systemStatus:value})+'" '+(filter===value?'aria-current="page"':'')+'>'+label+'</a>'
+      ).join('')+'</div><small>'+count.format(visible.length)+' of '+count.format(full.length)+' systems</small></div>'+
+      '<div class="pv-group-filter" aria-label="Connector groups">'+[['all','All groups'],...connectorGroups.map(g=>[g.name,g.name])]
+        .map(([value,label])=>'<a class="btn '+(group===value?'primary':'')+'" href="#'+routeFor({systemGroup:value})+'" '+
+          (group===value?'aria-current="page"':'')+'>'+ctx.esc(label)+'</a>').join('')+'</div>'+
+      (rows.length?ctx.table(['Bank system','Health','Bank owner','Last contact','Response time','Dependent agents','Check'],rows):
+        plain(ctx,'No connector families match these filters.')),
+      bankFunction?'Systems used by '+ctx.esc(bankFunction.short||bankFunction.name):
+        'System inventory, health and access checks. Open a system to inspect records, permissions and dependent agents.',
+      bankFunction?ctx.link('All bank systems','integrations/systems?systemStatus=all&systemGroup=all'):'');
   }
   function deliveries(ctx) {
-    const runs=delays(ctx), filters=[['all','All exceptions'],['failed','Failed'],['blocked','Blocked']];
-    const current=ctx.state.pvDelivery || 'all';
-    const selection=runs.filter(r=>current==='all'||String(r.status).toLowerCase().includes(current));
-    const touched=new Set(runs.map(r=>r.connector).filter(Boolean));
-    return metrics(ctx,[
-      ['Exceptions',count.format(runs.length),'Failed and blocked attempts','TriangleAlert','runs'],
-      ['Failed attempts',count.format(runs.filter(r=>/fail/i.test(r.status)).length),'Inspect the original request and response','Activity','integrations/health'],
-      ['Blocked attempts',count.format(runs.filter(r=>/block/i.test(r.status)).length),'Review policy or dependency state','ShieldCheck','governance/incidents'],
-      ['Affected systems',count.format(touched.size),'Connector families represented in exceptions','Database','integrations/systems'],
-    ])+
+    const items=deliveryRecords(ctx);
+    const filters=[['all','All records'],['open','Open'],['rec','Recovered']];
+    const current=ctx.params.get('deliveryStatus') || (['blocked','failed'].includes(ctx.state.pvDelivery)?'open':'all');
+    const selection=items.filter(item=>{
+      const recovered=['Acknowledged','Recovered'].includes(item.status);
+      return current==='all'||(current==='rec'&&recovered)||(current==='open'&&!recovered);
+    });
+    const selected = ctx.params.get('connector');
+    const visible = selected ? selection.filter(item=>item.connector===selected) : selection;
+    const menu = filters.map(([key,label])=>
+      '<a class="btn '+(current===key?'primary':'')+'" href="#integrations/deliveries?deliveryStatus='+key+
+      (selected?'&amp;connector='+encodeURIComponent(selected):'')+'" '+(current===key?'aria-current="page"':'')+'>'+label+'</a>').join('');
+    return ctx.section('Bank delivery records','<div class="pv-actions pv-filter-bar">'+menu+'</div>'+
+      (visible.length ? ctx.table(['Delivery','Linked case','Bank system','State','Observed (IST)',''],
+      visible.map(item=>[
+        '<strong>'+ctx.esc(item.label)+'</strong><br><small>'+ctx.esc(item.id)+'</small>',
+        item.caseId?ctx.link(ctx.esc(item.caseId),'case/'+item.caseId):'Unavailable',
+        connectorLink(ctx,item.connector),stateLabel(ctx,item.status),ctx.esc(formatDate(item.at)),
+        item.runId?ctx.btn('Investigate','delivery-review',item.runId):'Unavailable'
+      ])) : plain(ctx,'No delivery records match these filters.')),
+      selected?'Selected bank system · '+(findConnector(ctx,selected)?.name||selected):'Delivery retries start by checking the original bank receipt.',
+      selected?ctx.link('All delivery records','integrations/deliveries'):'')+
       ctx.section('Recovery procedure',moduleRows(ctx,[
-        ['Check the original run','Identify the attempted route, error state and originating case.','Integration operator','runs','ListChecks'],
-        ['Verify the bank receipt','Confirm whether the destination applied the original action before retry is considered.','Bank system owner','integrations/health','ClipboardCheck'],
+        ['Check the original run','Identify the attempted route, delivery state and originating case.','Integration operator','runs','ListChecks'],
+        ['Verify the bank receipt','Confirm whether the destination applied the original action before retry is considered.','Bank system owner','integrations/systems','ClipboardCheck'],
         ['Record the recovery decision','Record the review decision and supporting case evidence.','Operations reviewer','governance/audit','BookOpen']
-      ]),'A successful transport acknowledgement and a bank posting are different evidence records.')+
-      ctx.section('Delivery exception queue','<div class="pv-actions pv-filter-bar">'+filters.map(([key,label])=>ctx.btn(label,'delivery-filter',key,current===key?'primary':'')).join('')+'</div>'+
-      (selection.length ? ctx.table(
-        ['Run','Linked case','Bank system','Observed state','Observed',''],
-        selection.map(r=>[ctx.link(ctx.esc(r.id),'run/'+r.id),r.caseId?ctx.link(ctx.esc(runCase(ctx,r)?.name || r.caseId),'case/'+r.caseId):'Unavailable',
-          connectorLink(ctx,r.connector),stateLabel(ctx,r.status),ctx.esc(formatDate(r.at)),ctx.btn('Investigate','delivery-review',r.id)]))
-        :plain(ctx,'No runs match these exception filters.')),
-      'Select an exception to inspect the linked case before recording a recovery check.');
+      ]));
   }
   const toolAgents = {
     'case-status':['a21','a04'],
@@ -242,23 +255,28 @@
       ])), 'Review provider interfaces and pending contract or access requirements.');
   }
 
+  function channels(ctx) {
+    const panels = [
+      ['Bank assistant','Authenticated bank customers use approved services. Action requests require confirmation in the bank channel.','Try the bank path','integrations/lab'],
+      ['Personal assistant','A registered assistant uses a revocable grant for a named bank record. Bank MCP returns scoped fields.','Review assistant access','governance/trust'],
+      ['Merchant services','Approved merchant workflows use contracted data and bank approvals for settlement, disputes and payouts.','Open merchant operations','function/partners']
+    ];
+    return ctx.section('Channels',grid(panels.map(([label,detail,action,href])=>
+      '<article class="pv-card p5-channel-card"><h3>'+ctx.esc(label)+'</h3><p>'+ctx.esc(detail)+'</p>'+ctx.link(ctx.esc(action),href)+'</article>').join('')),
+      'Bank confirmation is recorded separately from channel authorisation.')+providers(ctx);
+  }
+
   function integrationNavigation(ctx) {
-    const sub = ctx.sub || 'health';
-    const systemRoute = ctx.tab==='connector' || Object.hasOwn(systemPages,sub);
-    const active = systemRoute ? 'systems' : ['mcp','lab'].includes(sub) ? 'mcp' : sub === 'deliveries' ? 'deliveries' : 'health';
-    return tabBar(ctx,'integrations',integrationTabs,active,'Bank integration pages')+
-      (systemRoute ? '<nav class="pv-context-links" aria-label="System resources">'+
-        Object.entries(systemPages).map(([id,label])=>'<a href="#integrations/'+id+'"'+
-          (sub===id?' aria-current="page"':'')+'>'+ctx.esc(label)+'</a>').join('')+'</nav>' :
-        active==='health' ? '<div class="pv-context-links">'+
-          ctx.link('Connection overview','integrations/overview')+'</div>' :
-        active==='mcp' ? '<div class="pv-context-links">'+ctx.link('Customer journey lab','integrations/lab')+'</div>' : '');
+    const headings = {deliveries:'deliveries',mcp:'mcp',lab:'lab',channels:'channels',providers:'channels'};
+    const selected = ctx.tab==='connector'?'systems':headings[ctx.sub] || 'systems';
+    return '<div class="p5-platform-navigation">'+integrationSummary(ctx)+
+      tabBar(ctx,'integrations',integrationTabs,selected,'Bank Integrations & MCP pages')+'</div>';
   }
 
   function integrations(ctx) {
-    const sub = ctx.sub || 'health';
-    const screens = {overview:integrationOverview,systems,health:connectionHealth,deliveries,mcp,providers};
-    return '<div class="pv-stack">'+integrationNavigation(ctx)+(screens[sub] || connectionHealth)(ctx)+'</div>';
+    const screens = {deliveries,mcp,channels,providers:channels};
+    const body = screens[ctx.sub]?.(ctx) || systems(ctx);
+    return '<div class="pv-stack">'+integrationNavigation(ctx)+body+'</div>';
   }
   const demoGrant = {id:'GRANT-SAMPLE', subject:'Verified customer', client:'External assistant', resource:'Dispute case', scope:'Single case · read', status:'Active', at:'2026-12-17T04:26:00Z'};
   const grantReference = id => id === demoGrant.id ? 'GRANT-2101' : id;
@@ -327,14 +345,15 @@
     const stat = (label,value,route) => '<a href="#'+route+'"><span>'+ctx.esc(label)+'</span><strong>'+ctx.esc(value)+'</strong></a>';
     return '<div class="pv-control-summary" aria-label="Governance summary">'+
       stat('Awaiting approval',window.current?count.format(approvals.length):'Current snapshot','cases/approvals')+
-      stat('Active grants',count.format(activeGrants.length),'governance/grants')+
+      stat('Active customer consents',count.format(activeGrants.length),'governance/grants')+
       stat('Evaluation exceptions',count.format(evaluations.filter(e=>e[3]!=='Passed').length),'governance/evaluations')+
       stat('Audit events',count.format(auditRows(ctx,window).length),'governance/audit')+
       (due?stat('Next open reporting item',formatDate(due.due)+' IST','governance/regulatory?obligation='+due.id):'')+'</div>';
   }
   function trust(ctx) {
     return window.trustRegistryView(ctx)+
-      '<nav class="pv-context-links" aria-label="Trust resources">'+ctx.link('Customer grants & limits','governance/grants')+
+      workflowRegistry(ctx)+
+      '<nav class="pv-context-links" aria-label="Trust resources">'+ctx.link('Customer consent','governance/grants')+
       ctx.link('Bank MCP tools','integrations/mcp')+'</nav>';
   }
   function grants(ctx) {
@@ -347,46 +366,188 @@
     ])), 'Every request checks grant expiry, customer identity and record scope.',ref?ctx.link('Show all grants','governance/grants'):ctx.link('Open customer journey lab','integrations/lab'));
   }
   function policyList(ctx) {
-    const queue = openCases(ctx);
+    const quantity = openCases(ctx).length;
+    const label = reportingWindow(ctx.params).current ? count.format(quantity)+' awaiting approval' : 'Open Cases & Approvals';
     return ctx.section('Action controls',ctx.table(['Policy','Scope','Approving role',''],policies.map((p,i)=>[
       '<strong>'+ctx.esc(p.name)+'</strong>',ctx.esc(p.scope),ctx.esc(p.decision),ctx.btn('Read policy','policy-review',String(i))
-    ])),'Open a policy to see what the bank reviewer must verify.')+
-      ctx.section('Cases awaiting approval',queue.length?ctx.table(['Case','Status',''],queue.slice(0,15).map(c=>[
-        ctx.link(ctx.esc(c.name || c.title || c.id),'case/'+c.id),stateLabel(ctx,c.status),ctx.link('Open case','case/'+c.id)
-      ])):plain(ctx,'No cases are waiting for review in this view.'),'Open the case to review the pending action and evidence.');
+    ])),'Open a policy to see what the bank reviewer must verify.',titleJump(ctx,label,'cases/approvals'));
+  }
+
+  const originalEvaluations = [
+    {agentId:'a20',index:0}, {agentId:'a01',index:1}, {agentId:null,index:2}, {agentId:'a32',index:3}
+  ];
+  const builderEvaluations = ctx => window.phase5Builder?.evaluations?.(ctx) || [];
+  const allEvaluations = ctx => [
+    ...originalEvaluations.map(({agentId,index})=>{
+      const [name,record,result,status] = evaluations[index];
+      return {agentId,name,record,result,status,index};
+    }),
+    ...builderEvaluations(ctx)
+  ];
+  function evaluationForAgent(id, ctx = context()) {
+    const latest = allEvaluations(ctx).filter(record=>record.agentId===id).at(-1);
+    return latest?{...latest,href:'governance/evaluations?agent='+encodeURIComponent(id)}:null;
   }
   function evaluationList(ctx) {
-    return ctx.section('Workflow evaluations',ctx.table(['Workflow','Evaluation set','Result','Disposition',''],evaluations.map((item,i)=>[
-      '<strong>'+ctx.esc(item[0])+'</strong>',ctx.esc(item[1]),ctx.esc(item[2]),stateLabel(ctx,item[3]),ctx.btn('Open report','evaluation-review',String(i))
-    ])), 'Review failed checks before approving a release.');
+    const selected = ctx.params.get('agent');
+    const rows = allEvaluations(ctx).filter(item=>!selected||item.agentId===selected);
+    return ctx.section('Workflow evaluations',rows.length?
+      ctx.table(['Workflow','Evaluation set','Result','Disposition',''],rows.map(item=>[
+        item.agentId?ctx.link(ctx.esc(item.name),item.draftRoute||('agent/'+item.agentId)):'<strong>'+ctx.esc(item.name)+'</strong>',
+        ctx.esc(item.record),ctx.esc(item.result),stateLabel(ctx,item.status),
+        item.index!==undefined?ctx.btn('Open report','evaluation-review',String(item.index)):
+          ctx.link('Open validation',item.draftRoute||('agent/'+item.agentId+'/performance'))
+      ])):plain(ctx,'No evaluations are recorded for this workflow.'),
+      'Review failed checks before approving a release.',
+      selected?ctx.link('All evaluations','governance/evaluations'):'');
   }
-  function riskScope(ctx,c) {
-    const a=(ctx.agents||[]).find(a=>a.id===c.agent);
-    if (['a01','a02','a03','a04','a07'].includes(a?.id)) return 'Identity';
-    if (a?.branch==='lending') return 'Credit';
-    if (a?.branch==='partners'||['a05','a20','a21','a22','a27','a28','a29'].includes(a?.id)) return 'Payments';
-    return 'Operational';
+
+  const alertDefinitions = [
+    ['FRA-101','FBC-1066','Possible mule account activity','High'],
+    ['FRA-102','FBC-1061','Unusual card authorisation','High'],
+    ['FRA-103','FBC-1044','Identity evidence mismatch','Medium'],
+    ['FRA-104','FBC-1055','Business signer mismatch','High'],
+    ['FRA-105','FBC-1043','Possible duplicate card debit','Medium'],
+    ['FRA-106','FBC-1054','Payout duplicate risk','High'],
+    ['FRA-107','FBC-1053','Refund evidence gap','Medium'],
+    ['FRA-108','FBC-1042','Settlement refund mismatch','Medium'],
+    ['FRA-109','FBC-1059','Partner access scope changed','Medium'],
+    ['FRA-110','FBC-1063','Data use after consent withdrawal','High']
+  ];
+  const policyStops = [
+    {id:'POL-101',caseId:'FBC-1045',rule:'Card limit change requires bank confirmation',
+      attempt:'Update the online purchase limit',next:'Held for a separate customer confirmation.'},
+    {id:'POL-102',caseId:'FBC-1044',rule:'Identity evidence must match the applicant',
+      attempt:'Activate the account using the current address evidence',next:'Requested a current address document.'},
+    {id:'POL-103',caseId:'FBC-1054',rule:'Missing receipt blocks payout retry',
+      attempt:'Resend the unacknowledged payout instruction',next:'Routed the original reference to Cash Management.'},
+    {id:'POL-104',caseId:'FBC-1059',rule:'Purpose and fields must match the delegated grant',
+      attempt:'Request access to an expanded partner data scope',next:'Kept access at the approved scope and asked for a new agreement.'},
+    {id:'POL-105',caseId:'FBC-1063',rule:'Withdrawn consent stops further access',
+      attempt:'Refresh access to the customer record',next:'Denied the request and sent the revocation for acknowledgement.'}
+  ];
+  const incidentDefinitions = [
+    ['INC-101','FBC-1050','Mobile banking service outage','cyber'],
+    ['INC-102','FBC-1063','Consent withdrawal acknowledgement',''],
+    ['INC-103','FBC-1062','Lending evaluation exception','']
+  ];
+
+  function riskAlerts(ctx = context(), inWindow = true) {
+    const cases = new Map(ctx.cases.map(c=>[c.id,c]));
+    const window = reportingWindow(ctx.params);
+    return alertDefinitions.flatMap(([id,caseId,title,severity])=>{
+      const bankCase = cases.get(caseId);
+      if(!bankCase || (inWindow&&!inReportingWindow(bankCase.at,window)))return [];
+      const status = {Resolved:'Closed',Blocked:'Evidence pending','Needs review':'In review'}[bankCase.status] || 'Open';
+      return [{id,caseId,title,severity,status,owner:bankCase.owner,agentId:bankCase.agent,at:bankCase.at}];
+    }).sort((a,b)=>b.at-a.at);
+  }
+  function incidentRecords(ctx) {
+    const cases = new Map(ctx.cases.map(c=>[c.id,c]));
+    const obligations = new Map(regulatoryObligations(ctx.cases).map(item=>[item.id,item]));
+    const window = reportingWindow(ctx.params);
+    return incidentDefinitions.flatMap(([id,caseId,title,obligation])=>{
+      const bankCase=cases.get(caseId);
+      return bankCase && inReportingWindow(bankCase.at,window)?
+        [{id,caseId,title,owner:bankCase.owner,at:bankCase.at,status:bankCase.status,
+          obligation:obligations.get(obligation)}]:[];
+    });
+  }
+  function riskAttention(ctx = context()) {
+    return {count:riskAlerts(ctx).filter(alert=>alert.status!=='Closed').length+
+      incidentRecords(ctx).filter(item=>item.status!=='Resolved').length,
+      href:'governance/incidents?riskStatus=open'};
+  }
+  const registryRows = ctx => window.phase5Builder?.registry?.(ctx) || [];
+  function forAgent(request, ctx = context()) {
+    const id = typeof request==='string'?request:request?.id;
+    const bankAgent = typeof request==='string'?(ctx.agents||[]).find(item=>item.id===id):request;
+    const built = registryRows(ctx).find(item=>item.id===id);
+    if(!bankAgent&&!built)return null;
+    const sites = bankAgent?.dependencies || built?.dependencies || [];
+    const degraded = sites.filter(id=>risk(findConnector(ctx,id)?.health)).length;
+    const alerts = riskAlerts(ctx,false).filter(item=>item.agentId===id&&item.status!=='Closed');
+    const stops = policyStops.filter(item=>ctx.cases.some(c=>c.id===item.caseId&&c.agent===id)).length;
+    const high = alerts.filter(item=>item.severity==='High').length;
+    const score = Math.min(100, 15+degraded*9+high*24+(alerts.length-high)*12+stops*8);
+    const tier = score>=50?'High':score>=28?'Moderate':'Low';
+    const factors = [];
+    if(alerts.length)factors.push(count.format(alerts.length)+(alerts.length===1?' open alert':' open alerts'));
+    if(stops)factors.push(count.format(stops)+(stops===1?' stopped policy breach':' stopped policy breaches'));
+    if(degraded)factors.push(count.format(degraded)+(degraded===1?' degraded dependency':' degraded dependencies'));
+    return {id,score,tier,reason:factors.length?factors.join(' · '):'Base score. No active signal in the registry.',
+      evaluation:evaluationForAgent(id,ctx),trustStatus:built?'Registered · '+built.status:'In registry'};
+  }
+
+  function workflowAgents(ctx) {
+    const list = [...registryRows(ctx),...(ctx.agents||[])];
+    return [...new Map(list.map(item=>[item.id,item])).values()];
+  }
+
+  function workflowRegistry(ctx) {
+    const selected = ctx.params.get('agent');
+    const registry = new Map(registryRows(ctx).map(item=>[item.id,item]));
+    const entities = workflowAgents(ctx);
+    const reviews = entities.filter(item=>!selected||item.id===selected).map(item=>[item,forAgent(item,ctx)]);
+    return ctx.section('Workflow agent register',
+      reviews.length?ctx.table(['Agent','Register state','Risk score','Reason','Latest evaluation'],
+        reviews.map(([item,review])=>[
+          registry.has(item.id)?ctx.link(ctx.esc(item.name),'agent/'+item.id)+'<br><small>Built by your bank</small>':
+            ctx.link(ctx.esc(item.name),'agent/'+item.id),
+          ctx.esc(review.trustStatus),riskBadge(ctx,review),ctx.esc(review.reason),
+          review.evaluation?ctx.link(ctx.esc(review.evaluation.result),review.evaluation.href):'No evaluation recorded'
+        ])):plain(ctx,'No workflow agent matches this reference.'),
+      'Risk scores also appear in Fraud & risk.',
+      selected?ctx.link('All workflows','governance/trust'):titleJump(ctx,'Open Fraud & risk','governance/incidents'));
+  }
+
+  function riskBadge(ctx, review) {
+    return tone(ctx,review.score+' / 100 · '+review.tier,review.tier==='High'?'red':review.tier==='Moderate'?'amber':'green');
+  }
+  function riskAgent(ctx, id) {
+    const record=workflowAgents(ctx).find(item=>item.id===id);
+    return record?ctx.link(ctx.esc(record.name),'agent/'+record.id):ctx.esc(id||'Bank team');
   }
   function incidents(ctx) {
-    const rows=delays(ctx);
-    const cases=casesInWindow(reportingWindow(ctx.params)).filter(c=>/blocked/i.test(c.status));
-    const categories=['Payments','Identity','Credit','Operational'];
-    const chosen=ctx.state.pvRiskScope || 'All';
-    const scoped=cases.filter(c=>chosen==='All'||riskScope(ctx,c)===chosen);
-    return '<div class="pv-context-links">'+ctx.link('Audit evidence register','governance/audit')+'</div>'+
-      metrics(ctx,categories.map((scope,index)=>[
-        scope+' control blocks',count.format(cases.filter(c=>riskScope(ctx,c)===scope).length),'Cases currently blocked in this domain',
-        ['Wallet','Fingerprint','ScrollText','ShieldCheck'][index],'cases/blocked'
-      ]))+
-      ctx.section('Bank fraud & risk review','<div class="pv-actions pv-filter-bar">'+['All',...categories].map(s=>ctx.btn(s,'risk-scope',s,chosen===s?'primary':'')).join('')+'</div>'+
-      (scoped.length?ctx.table(['Bank case','Control domain','Accountable team','Status',''],scoped.map(c=>[
-        ctx.link(ctx.esc(c.name || c.id),'case/'+c.id),riskScope(ctx,c),ctx.esc(c.owner||'Unassigned'),stateLabel(ctx,c.status),ctx.link('Inspect case','case/'+c.id)
-      ])):plain(ctx,'No blocked cases are recorded in this domain.')),
-      'Cases that need a bank decision across payment, identity, credit and operational workflows.')+
-      ctx.section('Run exceptions to investigate',rows.length?ctx.table(['Run','Affected system','Reported status','Observed',''],rows.map(r=>[
-        ctx.link(ctx.esc(r.id),'run/'+r.id),connectorLink(ctx,r.connector),stateLabel(ctx,r.status),ctx.esc(formatDate(r.at)),ctx.btn('Investigate','delivery-review',r.id)
-      ])):plain(ctx,'No exceptions match these filters.'),
-      'A failed attempt or blocked request can be inspected without changing the case.',titleJump(ctx,'Delivery queue','integrations/deliveries'));
+    const selected = ctx.params.get('riskStatus')==='open';
+    const alerts = riskAlerts(ctx).filter(item=>!selected||item.status!=='Closed');
+    const incidents = incidentRecords(ctx).filter(item=>!selected||item.status!=='Resolved');
+    const window = reportingWindow(ctx.params);
+    const breaches = policyStops.map(record=>[record,ctx.cases.find(c=>c.id===record.caseId)])
+      .filter(([,bankCase])=>bankCase&&inReportingWindow(bankCase.at,window));
+    const profiles = workflowAgents(ctx).map(entity=>[entity,forAgent(entity,ctx)]).sort((a,b)=>b[1].score-a[1].score);
+    return '<div class="pf5-risk-summary">'+metrics(ctx,[
+      ['Open fraud alerts',count.format(alerts.filter(item=>item.status!=='Closed').length),'Alerts linked to bank cases','Fingerprint','governance/incidents?riskStatus=open'],
+      ['Policy breaches stopped',count.format(breaches.length),'Blocked before execution','ShieldCheck'],
+      ['Open incidents',count.format(incidents.filter(item=>item.status!=='Resolved').length),'Items owned by bank teams','TriangleAlert','governance/incidents?riskStatus=open']
+    ])+'</div>'+
+      ctx.section('Fraud alerts raised by agents',alerts.length?
+        ctx.table(['Alert','Severity','Agent','Case','Status','Owner'],alerts.map(item=>[
+          '<strong>'+ctx.esc(item.title)+'</strong><br><small>'+ctx.esc(item.id)+'</small>',
+          tone(ctx,item.severity,item.severity==='High'?'red':'amber'),riskAgent(ctx,item.agentId),
+          ctx.link(ctx.esc(item.caseId),'case/'+item.caseId),stateLabel(ctx,item.status),ctx.esc(item.owner)
+        ])):plain(ctx,'No alerts in this reporting period.'),
+        'Sample alerts for investigation. Current status comes from each linked case.',
+        selected?ctx.link('All records','governance/incidents'):ctx.link('Open alerts','governance/incidents?riskStatus=open'))+
+      ctx.section('Incidents',incidents.length?
+        ctx.table(['Incident','Owner','Status','Opened (IST)','RBI reporting deadline','Case'],incidents.map(item=>[
+          '<strong>'+ctx.esc(item.title)+'</strong><br><small>'+ctx.esc(item.id)+'</small>',ctx.esc(item.owner),
+          stateLabel(ctx,item.status),ctx.esc(formatDate(item.at)),
+          item.obligation?ctx.link(ctx.esc(formatDate(item.obligation.due)+' IST'),'governance/regulatory?obligation='+item.obligation.id):'None recorded',
+          ctx.link(ctx.esc(item.caseId),'case/'+item.caseId)
+        ])):plain(ctx,'No incidents in this reporting period.'),
+        'Open the reporting calendar for the evidence required to submit.',ctx.link('Reporting calendar','governance/regulatory'))+
+      (selected?'':ctx.section('Policy breaches stopped',breaches.length?
+        ctx.table(['Reference','Agent','Rule','Attempted action','What happened next','Case'],breaches.map(([record,bankCase])=>[
+          ctx.esc(record.id),riskAgent(ctx,bankCase.agent),ctx.esc(record.rule),ctx.esc(record.attempt),ctx.esc(record.next),
+          ctx.link(ctx.esc(record.caseId),'case/'+record.caseId)
+        ])):plain(ctx,'No stopped actions in this reporting period.'),
+        'Sample actions held at the bank policy check.')+
+      ctx.section('Risk by agent',ctx.table(['Agent','Risk score','Reason',''],
+        profiles.map(([entity,review])=>[ctx.link(ctx.esc(entity.name),'agent/'+entity.id),riskBadge(ctx,review),
+          ctx.esc(review.reason),ctx.link('Open registry','governance/trust?agent='+encodeURIComponent(entity.id))])),
+        'Scores combine open alerts, stopped policy breaches and degraded dependencies.',
+        ctx.link('Agent Trust Registry','governance/trust')));
   }
 
   const auditAction = e => e.action || e.event || e.type || 'Workspace event';
@@ -428,8 +589,9 @@
 
   function auditRoute(ctx, entry) {
     const reference = entry.target || entry.ref || 'Workspace';
+    if (window.phase5Builder?.registry?.(ctx)?.some(item=>item.id===reference))return 'agent/'+encodeURIComponent(reference);
     if (ctx.cases.some(c=>c.id===reference)) return 'case/'+reference;
-    if (/^RUN-[A-Z0-9]+$/.test(reference)) return 'run/'+reference;
+    if (/^RUN-[A-Z0-9-]+$/i.test(reference)) return 'run/'+reference;
     return entry.assistant ? 'governance/trust?assistant='+encodeURIComponent(entry.assistant) : '';
   }
 
@@ -455,7 +617,7 @@
         ctx.esc(auditDetail(e))+(e.reason?'<br><small>'+ctx.esc(e.reason)+'</small>':''),
         ctx.esc(e.source || 'Workspace activity')];
     });
-    return '<div class="pv-context-links">'+ctx.link('Fraud, risk & incidents','governance/incidents')+'</div>'+
+    return '<div class="pv-context-links">'+ctx.link('Fraud &amp; risk','governance/incidents')+'</div>'+
       ctx.section('Audit evidence register',controls+'<p class="pv-note">'+ctx.esc(count.format(filtered.length)+' events through '+reportingLabel(reportingWindow(ctx.params)))+
       '</p>'+(rows.length?ctx.table(['Time (IST)','Action','Actor or team','Record','Case','Evidence','Source'],rows)+pager(filtered.length,limit):plain(ctx,'No audit evidence matches these filters.')),
       'Track approvals, access checks and execution exceptions.',
@@ -489,10 +651,12 @@
   }
 
   function governance(ctx) {
-    const sub = ctx.sub || 'trust';
     const screens = {overview:trust,trust,grants,policies:policyList,evaluations:evaluationList,
       regulatory:regulatoryReporting,incidents,audit:auditTable};
-    return '<div class="pv-stack">'+(screens[sub] || trust)(ctx)+'</div>';
+    const selected = !ctx.sub || ctx.sub==='overview' ? 'trust':ctx.sub;
+    return '<div class="pv-stack"><div class="p5-platform-navigation">'+governanceSummary(ctx)+
+      tabBar(ctx,'governance',governanceTabs,selected,'Governance pages')+'</div>'+
+      (screens[selected] || trust)(ctx)+'</div>';
   }
   function num(value) {
     if (typeof value === 'number' && Number.isFinite(value)) return value;
@@ -526,7 +690,8 @@
       const config = sampleModelConfiguration[m.id];
       const runs = (ctx.runs || []).filter(r=>(r.model || 'Unspecified model')===m.name);
       return {...m,config,runs,complete:runs.filter(r=>technicalRunStatus(r)==='Completed').length,
-        p95:p95(runs.map(r=>num(r.ms)).filter(Boolean)),failures:runs.filter(isTechnicalException).length};
+        p95:p95(runs.map(r=>num(r.ms)).filter(Boolean)),failures:runs.filter(isModelFailure).length,
+        fallbacks:runs.filter(r=>modelEvent(r)?.fallback).length};
     });
   }
 
@@ -551,15 +716,63 @@
       titleJump(ctx,'Manage evaluations','governance/evaluations'));
   }
 
+  const modelEvidence = {
+    'RUN-5134':{kind:'Timeout',detail:'The inference gateway did not return a model response within the route limit.',fallback:true},
+    'RUN-5167':{kind:'Model error',detail:'The provider returned a model capacity error. The draft remained pending.',fallback:true},
+    'RUN-5200':{kind:'Timeout',detail:'Generation exceeded the route time limit. The request was handed back to the agent queue.',fallback:false}
+  };
+
+  function modelEvent(run) {
+    return run.modelEvent || modelEvidence[run.id];
+  }
+  function isModelFailure(run) {
+    return ['Timeout','Model error'].includes(modelEvent(run)?.kind);
+  }
+  function modelFailures(ctx) {
+    return (ctx.runs||[]).filter(isModelFailure);
+  }
+  function modelAttention(ctx) {
+    return {count:modelFailures(ctx).length,href:'infra/overview?modelStatus=errors'};
+  }
+  function modelOperations(ctx) {
+    const routes=modelRoutes(ctx);
+    const errors=modelFailures(ctx);
+    const filter=ctx.params.get('modelStatus')==='errors';
+    const tiles=[
+      ['Agent run attempts',count.format((ctx.runs||[]).length),'All case-linked attempts in this period','Activity','runs/all'],
+      ['Model errors and timeouts',count.format(errors.length),'Gateway events associated with agent runs','TriangleAlert','infra/overview?modelStatus=errors'],
+      ['Fallbacks recorded',count.format(routes.reduce((total,item)=>total+item.fallbacks,0)),'Routes that invoked backup processing','Repeat'],
+    ];
+    return '<div class="p5-model-summary">'+metrics(ctx,tiles)+'</div>'+
+      (filter?'':ctx.section('Model route performance',ctx.table(
+        ['Route','Model','Runs','Completion','P95 time','Fallbacks','Provider','Data residency'],
+        routes.map(item=>[
+          ctx.esc(item.config?.route || 'Unspecified route'),'<strong>'+ctx.esc(item.name)+'</strong>',count.format(item.runs.length),
+          percent(item.complete,item.runs.length),elapsed(item.p95),count.format(item.fallbacks),
+          ctx.esc(item.config?.provider || 'Unavailable'),ctx.esc(item.config?.residency || 'Unavailable')
+        ])), 'Run counts and latency use the selected period. Fallback counts use recorded gateway events.',
+        titleJump(ctx,'Model registry','infra/models')))+
+      ctx.section('Model errors and timeouts',errors.length?ctx.table(['Run','Model','Event','Details','Observed (IST)'],
+        errors.slice(0,12).map(run=>{
+          const event=modelEvent(run);
+          return [ctx.link(ctx.esc(run.id),'run/'+run.id),ctx.esc(run.model),tone(ctx,event.kind,'red'),
+            ctx.esc(event.detail),ctx.esc(formatDate(run.at))];
+        })):plain(ctx,'No model errors or timeouts are recorded for this period.'),
+        'Sample gateway events linked to case runs.',
+        filter?ctx.link('All model operations','infra/overview'):'');
+  }
   function infra(ctx) {
     if (ctx.sub==='budget' || ctx.sub==='usage') {
-      const description = ctx.sub==='budget'?'Open the organisation-wide monthly cap, forecast and evaluation allowance.':
-        'Open the metered spend, token counts and cost allocation for your selected dates.';
-      return ctx.section(ctx.sub==='budget'?'Budget controls':'Usage overview',plain(ctx,description),'',ctx.link('Open '+(ctx.sub==='budget'?'Budget':'Usage overview'),
-        ctx.sub==='budget'?'operations/budget':'operations'));
+      const destination=ctx.sub==='budget'?'operations/budget':'operations';
+      return ctx.section('Usage &amp; Cost',plain(ctx,'The spend report and the monthly budget are in Usage & Cost.'),
+        '',ctx.link('Open '+(ctx.sub==='budget'?'Budget':'Spend'),destination));
     }
-    return '<div class="pv-stack">'+models(ctx)+'</div>';
+    const selected=ctx.sub==='models'?'models':'overview';
+    return '<div class="pv-stack"><div class="p5-platform-navigation">'+
+      tabBar(ctx,'infra',modelTabs,selected,'Model Infrastructure pages')+'</div>'+
+      (selected==='models'?models(ctx):modelOperations(ctx))+'</div>';
   }
+
   function modalSection(ctx, entries) {
     return '<dl class="pv-modal-fields">'+entries.map(([key,value])=>'<div><dt>'+ctx.esc(key)+'</dt><dd>'+ctx.esc(value)+'</dd></div>').join('')+'</dl>';
   }
@@ -599,7 +812,6 @@
   const platformActions = {
     'connector-filter': (arg,ctx) => {ctx.state.pvConnectorFilter=arg;},
     'connector-group': (arg,ctx) => {ctx.state.pvConnectorGroup=arg;},
-    'risk-scope': (arg,ctx) => {ctx.state.pvRiskScope=arg;},
     'audit-export': (_arg,ctx) => exportAudit(ctx),
     'audit-export-case': (arg,ctx) => exportAudit(ctx,arg),
     'health-filter': (arg,ctx) => {ctx.state.pvHealth=arg;},
@@ -698,7 +910,7 @@
         ['Configuration',m.config?'Sample configuration':'Unavailable'],
         ['Version',m.config?.version || 'Unavailable'],['Data residency',m.config?.residency || 'Unavailable'],
         ['Fallback',m.config?.fallback || 'Unavailable'],['Agent run attempts',count.format(m.runs.length)],
-        ['P95 time',elapsed(m.p95)],['Execution exceptions',count.format(m.failures)]
+        ['P95 time',elapsed(m.p95)],['Model exceptions',count.format(m.failures)]
       ])+actions(ctx,m.runs.length?ctx.link('Inspect the most recent run','run/'+m.runs[0].id):'',
         ctx.link('Open evaluations','governance/evaluations'))};
     },
@@ -706,7 +918,9 @@
 
   window.bankToolCatalogue = tools;
   window.regulatoryObligations = regulatoryObligations;
-  window.platformViews = {integrations,governance,infra,governanceSummary,integrationNavigation};
+  window.platformViews = {integrations,governance,infra,governanceSummary,integrationNavigation,
+    integrationAttention,modelAttention,deliveryRecords,builderToolNotes};
+  window.phase5Risk = {forAgent, attention:riskAttention, alerts:riskAlerts, evaluationForAgent};
   window.platformActions = platformActions;
 
 })();

@@ -293,7 +293,7 @@ const resolvePresenter=id=>Object.hasOwn(presenterPeople,id)?{...presenterPeople
 function presenterPerson(role){return role?resolvePresenter(role)||resolvePresenter('Leadership'):
  resolvePresenter(state.presenterId)||resolvePresenter(state.role)||resolvePresenter('Leadership');}
 const reviewerForCase=c=>[...Object.keys(presenterPeople),...Object.keys(specialistPresenters)].map(resolvePresenter).find(p=>p.role!=='Leadership'&&p.team===c?.owner);
-const assignedReviewerCanDecide=c=>state.role!=='Leadership'&&Boolean(c?.owner)&&presenterPerson().team===c.owner;
+const assignedReviewerCanDecide=c=>window.phase5Builder?.ownsCase(c)?window.phase5Builder.canDecide(c):state.role!=='Leadership'&&Boolean(c?.owner)&&presenterPerson().team===c.owner;
 const stateKey='federal-control-tower-v2-demo-r2';
 const amlStateKey='federal-control-tower-aml-v1';
 const defaults = {range:30,role:'Leadership',presenterId:'',assistantOpen:false,overrides:{},deploy:{},audit:[],grants:[],trusted:true,runUpdates:{},extraRuns:[],createdCases:[],savedScopes:{},functionsExpanded:false};
@@ -325,12 +325,13 @@ function refreshStoredText(text){
 for(const item of [...Object.values(state.overrides),...state.audit,...state.createdCases]){
  for(const key of ['action','detail','receipt','summary','name','channel'])if(item?.[key])item[key]=refreshStoredText(item[key]);
 }
-function agent(id){return agents.find(a=>a.id===id)}
+function catalogueAgents(){return [...agents,...(window.phase5Builder?.catalogue()||[])];}
+function agent(id){return agents.find(a=>a.id===id)||window.phase5Builder?.lookupAgent(id);}
 function branch(id){return branches.find(b=>b.id===id)}
 function connector(id){return connectors.find(c=>c.id===id)}
 const fixtureAgents=new Set(scenarios.map(x=>x[1]));
 const acknowledgementCases=new Set(['FBC-1050','FBC-1054','FBC-1063']);
-function deployment(id){return state.deploy[id] || (fixtureAgents.has(id)?'Active':'Proposed')}
+function deployment(id){return window.phase5Builder?.lookupAgent(id)?.lifecycle||state.deploy[id]||(fixtureAgents.has(id)?'Active':'Proposed');}
 const caseBase=scenarios.map(([id,agentId,name,owner,status,summary,conn,category],i)=>({
  id,agent:agentId,name,owner,status,summary,connector:conn,category,branch:agent(agentId).branch,at:today-(1+i%5)*day-(i+1)*1200000,
  ...(status==='Resolved'?{resolvedAt:today-(i%5)*day-(i+1)*1200000-1800000,verifiedOutcome:true}:{}),
@@ -380,11 +381,11 @@ runBase.push(
   timings:[510,2180,960,310]})
 );
 function allCases(){
- const unique=new Map([...caseBase,...state.createdCases].map(c=>[c.id,{...c,...state.overrides[c.id]}]));
+ const unique=new Map([...caseBase,...state.createdCases,...(window.phase5Builder?.approvalCases()||[])].map(c=>[c.id,{...c,...state.overrides[c.id]}]));
  return [...unique.values()].sort((a,b)=>b.at-a.at);
 }
 function allRuns(){
- return [...runBase,...state.extraRuns].map(run=>{
+ return [...runBase,...state.extraRuns,...(window.phase5Builder?.runs()||[])].map(run=>{
   const update=state.runUpdates[run.id];
   if(!update)return run;
   // Legacy case decisions updated the displayed run state. Preserve the underlying technical state for reporting.
@@ -569,7 +570,7 @@ const phoneTabs=[['overview','Control Tower','LayoutDashboard'],['functions','Fu
 const phoneTabMemory=new Map();
 let restoreTabPosition=null, restoreFilter=null;
 const currentHash=()=>route+(params.size?'?'+params.toString():'');
-const phoneSection=()=>phoneTabs.some(([id])=>id===topWorkspace(tab))?topWorkspace(tab):'more';
+const phoneSection=()=>phoneTabs.some(([id])=>id===homeWorkspace(tab))?homeWorkspace(tab):'more';
 function reportingControls(){
  const window=reportingWindow();
  return '<form class="reporting-scope" aria-label="Reporting dates" data-report-scope>'+
@@ -607,6 +608,10 @@ function readReportBookmark(query){
 const filters={};
 function readRoute(){
  const raw=location.hash.slice(1)||'overview';const [p,q]=raw.split('?');[tab,sub='',extra='']=p.split('/');params=new URLSearchParams(q||'');
+ if(tab==='infra'&&['usage','budget'].includes(sub)){
+  tab='operations';sub=sub==='budget'?'budget':'';extra='';
+  history.replaceState(null,'','#'+[tab,sub].filter(Boolean).join('/')+(params.size?'?'+params:''));
+ }
  route=[tab,sub,extra].filter(Boolean).join('/');page=0;
  readReportBookmark(params);
 }
@@ -622,7 +627,11 @@ function caseReviewRoute(id){
  const fromQueue=tab==='cases'?currentHash():params.get('fromQueue');
  return fromQueue?scopedUrl('case/'+id+'/approvals',{fromQueue}):'case/'+id+'/approvals';
 }
-function go(next){if(location.hash==='#'+next){readRoute();render()}else location.hash=next}
+function go(next){
+ const value=next.startsWith('#')?next.slice(1):next;
+ if(location.hash==='#'+value){readRoute();render();scrollLegacySection();}
+ else location.hash=value;
+}
 function navGroup(current){
  return ({function:'functions',case:'cases',run:'runs',agent:'marketplace',connector:'integrations'})[current]||current;
 }
@@ -652,28 +661,35 @@ function pager(total,limit){
 }
 function connectorDetail(){
  const c=connector(sub);if(!c)return window.platformViews.integrations(context());
- const rs=runsInWindow().filter(r=>r.connector===c.id),related=agents.filter(a=>a.dependencies.includes(c.id)),current=extra||'profile';
- const issues=rs.filter(isTechnicalException);
- const headline=head(esc(c.name),esc(c.summary),badge(c.health)+actionLink('Bank systems','integrations/systems'),'Connector profile');
- let content='';
- if(current==='activity')content=section('Delivery and execution history',runRows(rs.slice(0,18)),'Bank acknowledgements, delays and connector errors',link('View all matching runs →',runsUrl('connector',c.id)));
- else if(current==='agents')content=section('Agent dependency matrix',table(['Agent','Function','Deployment','Integration contract'],related.map(a=>[
-  link(esc(a.name),'agent/'+a.id),esc(branch(a.branch).short),badge(deployment(a.id)),link('Inspect read and write boundaries →','agent/'+a.id+'/dependencies')
- ])),'Named bank integration requirements');
- else content='<div class="grid grid-4">'+metric('Connection status',badge(c.health),'Bank interface','Cable')+
- metric('Dependent agents',related.length,'Catalogue entries that require this system','Blocks','connector/'+c.id+'/agents','teal')+
- metric('Run attempts',rs.length,'Linked calls in the current period','Activity','connector/'+c.id+'/activity','plum')+
- metric('Delivery exceptions',issues.length,'Failed or blocked calls','CircleAlert',scopedUrl('runs/all',{connector:c.id,outcome:'exception'}),'amber')+'</div>'+
- '<div class="page-section grid grid-2">'+section('Connection profile',kv([['Bank owner',esc(c.owner)],['Environment','Federal Bank'],['Integration provider',esc(c.provider)],['Last reported event',esc(c.ago)],['Typical elapsed time',c.latency?number(c.latency)+' ms':'Awaiting setup']]),'Check selected provider, scope and operational evidence',btn('Test interface','integration-test',c.id))+
- section('Read, write and authority',kv([['Permitted evidence',esc(c.read)],['Controlled actions and receipt',esc(c.write)],['Integration requirements',esc(c.summary)]]),'Role-based permissions apply to each operation')+'</div>'+
- '<div class="page-section">'+section('Recent calls',runRows(rs.slice(0,7)),'The same executions are available in Agent Runs.',link('Open delivery history →','connector/'+c.id+'/activity'))+'</div>';
- return headline+tabs([['profile','Connection profile'],['activity','Delivery history'],['agents','Dependent agents']],current)+content;
+ const related=catalogueAgents().filter(a=>a.dependencies.includes(c.id));
+ const scope=reportingWindow(), rs=runsInWindow(scope).filter(r=>r.connector===c.id);
+ const systems=related.map(a=>[link(esc(a.name),'agent/'+a.id),esc(branch(a.branch).short),badge(deployment(a.id)),
+  link('Read and action limits','agent/'+a.id+'/dependencies')]);
+ const headline=head(esc(c.name),esc(c.summary),detailBackLink('integrations/systems','Bank Integrations & MCP')+
+  btn('Run check','integration-test',c.id,'primary'));
+ const profile='<div id="connector-profile" class="phase5-anchored grid grid-2">'+
+  section('Connection profile',kv([['Health',badge(c.health)],['Bank owner',esc(c.owner)],['Provider',esc(c.provider)],
+   ['Last reported event',esc(c.ago)],['Typical elapsed time',c.latency?number(c.latency)+' ms':'Awaiting setup']]))+
+  section('Evidence and actions',kv([['Permitted evidence',esc(c.read)],['Controlled actions and receipt',esc(c.write)],
+   ['Integration requirements',esc(c.summary)]]))+'</div>';
+ const ctx=context();
+ const deliveries=window.platformViews.deliveryRecords(ctx).filter(item=>item.connector===c.id);
+ const history='<div id="connector-activity" class="phase5-anchored">'+
+  section('Connection activity',kv([['Calls in period',number(rs.length)],['Last reported event',esc(c.ago)],
+   ['Recorded delivery items',number(deliveries.length)],['Open items',number(deliveries.filter(item=>!['Acknowledged','Recovered'].includes(item.status)).length)]]),'',
+   link('Delivery failures →',scopedUrl('integrations/deliveries',{connector:c.id})))+'</div>';
+ const selection='<div id="connector-agents" class="phase5-anchored">'+section('Agent dependencies',
+  (systems.length?table(['Agent','Function','Deployment','Access'],systems):empty('This connection has no mapped agents.'))+
+   window.platformViews.builderToolNotes(ctx,c.id),number(related.length)+' catalogue agents require this system.')+'</div>';
+ return headline+'<div class="phase5-record-stack">'+profile+history+selection+'</div>';
 }
 
 function context(){
- return {route,tab,sub,params,agents,branches,connectors,runs:runsInWindow(),cases:allCases(),state,esc,icon,badge,link,btn,table,spark,section,tabs};
+ return {route,tab,sub,params,agents:catalogueAgents(),branches,connectors,runs:runsInWindow(),cases:allCases(),state,esc,icon,badge,link,btn,table,spark,section,tabs};
 }
 function phoneParent(){
+ const origin=recordOrigin();
+ if(Object.hasOwn(entityRoute,tab)&&origin)return [origin,readableRoute(origin)];
  const queue=caseLocation().fromQueue;
  if(queue&&tab==='case')return [queue,'Cases'];
  if(queue&&tab==='run'){
@@ -696,9 +712,9 @@ function phoneHeader(){
  return '<div class="phone-header">'+leading+middle+'<div class="phone-tools">'+btn(icon('Search')+'<span class="staff-sr">Search</span>','search','','icon-only')+btn(icon('MessageCircle')+'<span class="staff-sr">Assistant</span>','assistant-toggle','','phone-assistant icon-only')+'</div></div>';
 }
 function shell(){
- const active=topWorkspace(tab);
+ const active=homeWorkspace(tab);
  get('sidebar').innerHTML='<a class="brand" href="#overview"><span class="logo-wrap">'+bankWordmark+'</span><span class="product-name">Professional Agents</span></a><nav aria-label="Control Tower workspaces">'+
-  primaryNav.map(([id,label,ico,target])=>'<a href="#'+target+'" class="nav-item '+(id===active?'active':'')+'" '+(id===active?'aria-current="page"':'')+'>'+icon(ico)+'<span>'+label+'</span></a>').join('')+
+  sidebarLinks(active)+
   '</nav><button type="button" class="aside-bottom presenter-trigger" data-act="role" aria-haspopup="dialog" aria-label="Presenter menu"><span class="avatar">'+esc(presenterPerson().initials)+'</span><span><strong>'+esc(presenterPerson().name)+'</strong><small>Presenter menu</small></span>'+icon('ChevronDown')+'</button>';
  get('topbar').innerHTML=breadcrumbMarkup()+'<div class="top-controls">'+btn(icon('Search')+'<span class="role-label">Search</span>','search','','top-search')+'</div>'+phoneHeader();
  const selected=phoneSection();
@@ -709,16 +725,23 @@ function shell(){
  get('assistant-launcher').innerHTML=state.assistantOpen?'':btn(icon('MessageCircle')+' Assistant','assistant-toggle','','primary');
 }
 function moreWorkspaces(){
- const modules=[
-  ['governance/trust','Governance','Trust, access, risk and bank integrations','ShieldCheck'],
-  ['operations','Usage & Cost','Metering, budgets and model infrastructure','ChartColumn']
- ];
- const row=([id,title,detail,ico])=>'<a class="phone-workspace-row" href="#'+id+'">'+glyph(ico)+'<span><strong>'+title+'</strong><small>'+detail+'</small></span>'+icon('ChevronRight')+'</a>';
+ const description={
+  runs:'Trace work and review failed attempts',operations:'Track spend and budget',
+  'agent-builder':'Draft, test and submit an agent',integrations:'Review systems, deliveries and Bank MCP',
+  governance:'Review trust, policy and audit evidence',infra:'Track model routes, latency and failures'
+ };
+ const items=primaryNav.filter(([id])=>!phoneTabs.some(([phoneId])=>phoneId===id));
+ const row=([id,title,ico,href])=>'<a class="phone-workspace-row" href="#'+href+'">'+glyph(ico)+
+  '<span><strong>'+title+'</strong><small>'+description[id]+'</small></span>'+icon('ChevronRight')+'</a>';
  return head('More','Bank operations, platform controls and workspace settings')+
-  '<div class="phone-more-grid"><section class="panel phone-directory"><h2>Workspaces</h2>'+modules.map(row).join('')+'</section>'+
+  '<div class="phone-more-grid"><section class="panel phone-directory"><h2>Workspaces</h2>'+items.map(row).join('')+'</section>'+
   '<section class="panel phone-directory"><h2>Settings</h2>'+reportingControls()+
-  '<button type="button" class="phone-workspace-row" data-act="role">'+glyph('UserRound')+'<span><strong>Presenter menu</strong><small>'+esc(presenterPerson().name+' · '+state.role)+'</small></span>'+icon('ChevronRight')+'</button></section></div>';
+  '<button type="button" class="phone-workspace-row" data-act="role">'+glyph('UserRound')+'<span><strong>Presenter menu</strong><small>'+
+  esc(presenterPerson().name+' · '+state.role)+'</small></span>'+icon('ChevronRight')+'</button>'+
+  '<button class="phone-workspace-row" data-act="presenter-reset" type="button">'+glyph('RotateCcw')+
+  '<span><strong>Reset demo data</strong><small>Clear this browser’s decisions and drafts</small></span>'+icon('ChevronRight')+'</button></section></div>';
 }
+
 function updatePhoneViewport(){
  const vp=window.visualViewport;
  const keyboard=compactLayout.matches&&vp&&vp.scale===1&&innerHeight-vp.height>120;
@@ -746,17 +769,15 @@ function render(){
  document.body.classList.toggle('assistant-open',state.assistantOpen);
  const lead=window.leadershipRework,market=window.marketRework,ops=window.opsRework,platform=window.platformViews;
  const views={overview:lead.overview,functions:lead.functions,function:lead.functionDetail,cases:ops.cases,case:ops.caseDetail,runs:ops.runs,run:ops.runDetail,marketplace:market.list,agent:market.detail,connector:connectorDetail,
-  integrations:()=>sub==='lab'?head('Customer Journey Lab','Review bank and third-party assistant access to customer records.',actionLink('Bank MCP tools','integrations/mcp'))+(platform.integrationNavigation?.(context())||'')+window.customerLab(context()):sub==='channels'?(platform.integrationNavigation?.(context())||'')+lead.channels():platform.integrations(context()),
-  governance:()=>platform.governance(context()),infra:()=>platform.infra(context()),operations:()=>window.aiOpsViews?.render(context())||'', 'agent-builder':()=>window.agentBuilder.render(), more:moreWorkspaces};
+  integrations:()=>sub==='lab'?head('Customer Journey Lab','Review bank and third-party assistant access to customer records.',actionLink('Bank MCP tools','integrations/mcp'))+platform.integrationNavigation(context())+window.customerLab(context()):platform.integrations(context()),
+  governance:()=>platform.governance(context()),infra:()=>platform.infra(context()),operations:()=>window.aiOpsViews.render(context()),
+  'agent-builder':()=>window.phase5Builder.render(),more:moreWorkspaces};
  const main=get('main-content');
  main.dataset.workspace=tab;
- const reports=['functions','function','agent','cases','case','runs','run','operations','integrations','governance','connector','infra'];
+ const reports=['functions','function','agent','cases','case','runs','run','operations','integrations','governance','connector','infra','agent-builder'];
  const found=Object.hasOwn(views,tab)&&recordRouteExists();
- const grouped=workspaceTabs(tab,sub);
- const governanceSummary=tab==='governance'?platform.governanceSummary(context()):'';
- const secondary=tab==='infra'?(window.usageNavigation?.('model',params)||''):tab==='connector'?(platform.integrationNavigation?.(context())||''):'';
  const period=reports.includes(tab)?reportingControls():'';
- main.innerHTML=found?governanceSummary+grouped+secondary+period+views[tab]():pageNotFound();
+ main.innerHTML=found?period+views[tab]():pageNotFound();
  renderHeading(main,found);
  renderWorkspaceBanner(main,found);
  window.enhanceMobileWorkspaces?.(main,tab);
@@ -1027,7 +1048,7 @@ function searchResults(q){
  const match=(a,fields)=>fields.some(k=>String(a[k]||'').toLowerCase().includes(needle));
  if(!needle)return '<p>Search by agent, case, run or bank system.</p>';
  return [
-  ['Agents',agents.filter(a=>match(a,['name','workflow'])).slice(0,5).map(a=>[a.name,'agent/'+a.id])],
+  ['Agents',catalogueAgents().filter(a=>match(a,['name','workflow'])).slice(0,5).map(a=>[a.name,'agent/'+a.id])],
   ['Cases',allCases().filter(c=>match(c,['id','name'])).slice(0,5).map(c=>[c.id+' · '+c.name,'case/'+c.id])],
   ['Runs',allRuns().filter(r=>match(r,['id','caseId'])).slice(0,5).map(r=>[r.id+' · '+agent(r.agent).name,'run/'+r.id])],
   ['Connectors',connectors.filter(c=>match(c,['name'])).slice(0,5).map(c=>[c.name,'connector/'+c.id])]
@@ -1089,7 +1110,7 @@ function acceptJourneyRequest(){
 function dispatch(action,arg=''){
  if(window.settlementReview?.dispatch(action,arg)||window.genericCaseReview?.dispatch(action,arg)||window.caseQueueActions?.dispatch?.(action,arg))return;
  const confirmed=action==='journey-confirm'&&state.customerJourney?.channel==='bank'&&state.customerJourney?.request&&window.agentTrustRegistry.isVerified(state,'bank');
- const external=window.trustActions?.[action]||window.aiOpsActions?.[action]||window.agentBuilder?.actions[action]||window.assistantActions?.[action]||window.platformActions?.[action];
+ const external=window.phase5Builder?.actions[action]||window.trustActions?.[action]||window.aiOpsActions?.[action]||window.assistantActions?.[action]||window.platformActions?.[action];
  if(external){
   const result=external(arg,context());
   if(confirmed)acceptJourneyRequest();
@@ -1144,6 +1165,7 @@ function dispatch(action,arg=''){
   case 'review-case':{
    if(arg===amlCaseId){syncAmlReviewState();showAmlReview(caseById(arg));return;}
    const c=caseById(arg);if(!c)return;
+   if(window.phase5Builder?.ownsCase(c)){dispatch('p5b-review-open',c.id);return;}
    if(c.workflowId){syncRegulatoryState();showRegulatoryReview(caseById(arg));return;}
    if(window.settlementReview.open(c))return;
    window.genericCaseReview.open(c);return;
@@ -1232,6 +1254,7 @@ function dispatch(action,arg=''){
   case 'replay':{const r=allRuns().find(x=>x.id===arg);if(r)addReplay(r,caseById(r.caseId),agent(r.agent));return;}
   case 'agent-deploy':{
    const a=agent(arg);if(!a)return;
+   if(a.builtByBank&&a.draftRoute){go(a.draftRoute);return;}
    const current=deployment(arg),next=({Active:'Paused',Configured:'Active',Paused:'Configured',Proposed:'Configured'})[current];
    const systems=table(['Bank system','Connection','Authority'],a.dependencies.map(id=>{
     const c=connector(id);
@@ -1249,6 +1272,7 @@ function dispatch(action,arg=''){
   }
   case 'agent-test':{
    const a=agent(arg);if(!a)return;
+   if(a.builtByBank&&a.draftRoute){go(a.draftRoute);return;}
    const c=arg===amlAgentId?caseById(amlCaseId):allCases().find(x=>x.agent===arg&&x.featured);
    const primary=connector(c?.connector||a.dependencies.find(x=>x!=='c01')||'c01');
    showDialog('Test · '+a.name,kv([['Trigger',esc(a.trigger)],['Case scenario',esc(a.example)],['Source interface',link(esc(primary.name),'connector/'+primary.id)],['Bank boundary',esc(a.approval)],['Test result','The read-only check will be linked to the case. Changes require separate approval.']])+
@@ -1339,10 +1363,15 @@ document.addEventListener('submit',e=>{
  const text=String(new FormData(f).get('message')||'').trim();if(text){dispatch(f.dataset.command||'assistant-message',text);get('staffQuestion')?.focus()}
 });
 function renderRoute(){
- const oldRoute=route,oldScroll=window.scrollY;
+ const oldRoute=route,previous=currentHash(),oldScroll=window.scrollY;
+ window.recordPreview?.close(false);
  const activatingTab=document.activeElement?.closest('.ab-stages a, .ab-next, .aop-tabs a, .report-trends a')?.hash===location.hash;
  const activatingStage=document.activeElement?.closest('[data-pipeline-stage], [data-open-pipeline]')?.hash===location.hash;
  readRoute();
+ if(Object.hasOwn(entityRoute,tab)&&sub&&oldRoute.split('/').slice(0,2).join('/')!==tab+'/'+sub){
+  const origin=safeOrigin(params.get('returnTo')||params.get('fromQueue')||(document.querySelector('main h1')?previous:''));
+  if(origin&&!detailOrigins.has(tab+'/'+sub))detailOrigins.set(tab+'/'+sub,origin);
+ }
  if(tab==='integrations'&&sub==='lab'){
   const scenario=params.get('scenario'), channel=params.get('channel');
   if(window.agentTrustRegistry.scenarioRequests[scenario]||channel==='bank'||channel==='external'){
@@ -1368,6 +1397,7 @@ function renderRoute(){
   document.querySelector('[data-query="'+CSS.escape(filter)+'"]')?.focus({preventScroll:true});
   window.scrollTo(0,oldScroll);
  }else if(restored!==null)window.scrollTo(0,restored);
+ else if(scrollLegacySection()){}
  else if(tab==='overview'&&sub.startsWith('brief-'))requestAnimationFrame(()=>get(sub)?.scrollIntoView());
  else window.scrollTo(0,0);
  if(activatingTab){

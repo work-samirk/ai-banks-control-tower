@@ -1,56 +1,114 @@
 'use strict';
 
 const primaryNav = [
- ['overview','Control Tower','LayoutDashboard','overview'],
- ['cases','Cases & Approvals','ClipboardList','cases'],
- ['marketplace','Professional Agents','Blocks','marketplace'],
- ['functions','Bank Functions','Landmark','functions'],
- ['governance','Governance','ShieldCheck','governance/trust'],
- ['operations','Usage & Cost','ChartColumn','operations']
+ ['overview','Control Tower','LayoutDashboard','overview','Monitor'],
+ ['functions','Bank Functions','Landmark','functions','Monitor'],
+ ['cases','Cases & Approvals','ClipboardList','cases','Operate'],
+ ['runs','Agent Runs','Activity','runs','Operate'],
+ ['operations','Usage & Cost','ChartColumn','operations','Operate'],
+ ['agent-builder','Create Your Own Agents','Workflow','agent-builder','Operate'],
+ ['marketplace','Professional Agents','Blocks','marketplace','Operate'],
+ ['integrations','Bank Integrations & MCP','Cable','integrations','Control'],
+ ['governance','Governance','ShieldCheck','governance','Control'],
+ ['infra','Model Infrastructure','Cpu','infra','Control']
 ];
-const workspaceTabGroups = {
- marketplace:[['marketplace','Catalogue','marketplace'],['runs','Agent Runs','runs'],['agent-builder','Create Your Own Agents','agent-builder']],
- governance:[['trust','Agent Trust Registry','governance/trust'],['policies','Policies & approvals','governance/policies'],['evaluations','Evaluations','governance/evaluations'],['regulatory','Regulatory reporting','governance/regulatory'],['integrations','Bank Integrations & MCP','integrations'],['audit','Audit','governance/audit']]
-};
-const entityRoute = {case:'cases',run:'runs',agent:'marketplace',function:'functions',connector:'integrations'};
-function topWorkspace(routeName){
- const view=entityRoute[routeName]||routeName;
- if(['runs','agent-builder','marketplace'].includes(view))return 'marketplace';
- if(['governance','integrations'].includes(view))return 'governance';
- if(['operations','infra'].includes(view))return 'operations';
- return view;
-}
-function workspaceTabs(view,section){
- const group=topWorkspace(view), specs=workspaceTabGroups[group];
- if(!specs)return '';
- const child=entityRoute[view]||view;
- const current=group==='marketplace'?child:child==='integrations'?'integrations':
-  ({grants:'trust',incidents:'audit',overview:'trust'})[section]||section||'trust';
- return '<nav class="workspace-subnav" aria-label="'+esc(primaryNav.find(([id])=>id===group)?.[1]||'Workspace')+' sections">'+
-  specs.map(([id,label,href])=>'<a href="#'+href+'"'+(id===current?' aria-current="page"':'')+'>'+esc(label)+'</a>').join('')+'</nav>';
+const entityRoute={case:'cases',run:'runs',agent:'marketplace',function:'functions',connector:'integrations'};
+const homeWorkspace=name=>entityRoute[name]||name;
+const navLabel=name=>primaryNav.find(([id])=>id===homeWorkspace(name))?.[1];
+
+function sidebarLinks(active){
+ return ['Monitor','Operate','Control'].map(group=>'<div class="workspace-nav-group">'+
+  '<span class="workspace-nav-label">'+group+'</span>'+primaryNav.filter(([, , , , label])=>label===group)
+  .map(([id,label,ico,target])=>'<a href="#'+target+'" class="nav-item '+(id===active?'active':'')+'" '+
+   (id===active?'aria-current="page"':'')+'>'+icon(ico)+'<span>'+label+'</span></a>').join('')+'</div>').join('');
 }
 const functionSectionNames={outcomes:'Business performance',performance:'Agents & deployments',queue:'Cases & decisions',dependencies:'Systems & access',controls:'Controls & evidence'};
 const caseSectionNames={case:'Case overview',evidence:'Evidence & records',execution:'Runs',approvals:'Approvals',history:'Activity'};
 const runSectionNames={trace:'Trace',io:'Inputs & outputs',cost:'Cost & versions'};
-const governanceNames={trust:'Agent Trust Registry',grants:'Customer grants & limits',policies:'Policies & approvals',evaluations:'Evaluations',regulatory:'Regulatory reporting',incidents:'Fraud, risk & incidents',audit:'Audit'};
-const usageNames={usage:'Usage overview',budget:'Budget',workflows:'Workflow usage',outcomes:'Operating outcomes',history:'Run history',records:'Meter records',allocation:'Spend allocation',exceptions:'Exceptions',quality:'Quality'};
-const integrationNames={health:'Health checks',systems:'System inventory',deliveries:'Delivery queue',mcp:'Bank MCP tools',channels:'Bank & merchant channels',providers:'Provider assessment',lab:'Customer Journey Lab'};
+const governanceNames={trust:'Agent Trust Registry',grants:'Customer consent',policies:'Policies & approvals',evaluations:'Evaluations',regulatory:'Regulatory reporting',incidents:'Fraud & risk',audit:'Audit'};
+const usageNames={usage:'Spend',budget:'Budget',workflows:'Workflow usage',outcomes:'Operating outcomes',history:'Tracked runs',records:'Meter records',allocation:'Spend breakdown',exceptions:'Exceptions',quality:'Quality'};
+const integrationNames={health:'Systems & health',systems:'Systems & health',deliveries:'Delivery failures',mcp:'Bank MCP tools',channels:'Channels & providers',providers:'Channels & providers',lab:'Customer Journey Lab'};
 function routeCrumbs(){
- const group=topWorkspace(tab), main=primaryNav.find(([id])=>id===group);
+ const group=homeWorkspace(tab), main=primaryNav.find(([id])=>id===group);
  if(!main)return [['Workspace','overview'],['More','']];
  const items=[['Workspace','overview'],[main[1],main[3]]];
  const add=(label,href='')=>{if(label&&items.at(-1)?.[0]!==label)items.push([label,href]);};
  if(tab==='function'){add(branch(sub)?.short,'function/'+sub);add(functionSectionNames[extra]);}
  if(tab==='case'){add(sub,'case/'+sub);add(caseSectionNames[extra]);}
- if(tab==='runs'||tab==='run'){add('Agent Runs','runs');if(tab==='run'){add(sub,'run/'+sub);add(runSectionNames[extra]);}}
- if(tab==='agent-builder'){add('Create Your Own Agents','agent-builder');add(({validate:'Validate',review:'Review',drafts:'My drafts'})[sub]);}
+ if(tab==='runs')add(runQueueTitle(sub));
+ if(tab==='run'){
+  const back=recordOrigin(), related=allRuns().find(item=>item.id===sub);
+  if(back.startsWith('case/')&&related?.caseId===back.split('/')[1].split('?')[0]){
+   items.splice(1,1,['Cases & Approvals','cases']);
+   add(related.caseId,back);
+  }
+  add(sub,'run/'+sub);add(runSectionNames[extra]);
+ }
+ if(tab==='agent-builder'){add('Create Your Own Agents','agent-builder');add(({edit:'Agent draft',validate:'Test',review:'Approval',drafts:'My drafts'})[sub]);}
  if(tab==='agent')add(agent(sub)?.name);
- if(tab==='marketplace'){if(sub==='distribution')add('Distribution & publishing');else add(branch(sub)?.short);}
+ if(tab==='marketplace'){if(sub==='distribution')add('Where agents are available');else add(branch(sub)?.short);}
  if(tab==='integrations'||tab==='connector'){add('Bank Integrations & MCP','integrations');if(tab==='connector')add(connector(sub)?.name);else add(integrationNames[sub]);}
  if(tab==='governance')add(governanceNames[sub]||governanceNames.trust);
- if(tab==='infra')add('Model Infrastructure');
+ if(tab==='infra')add(['models','registry'].includes(sub)?'Model registry':'Model operations');
  if(tab==='operations')add(usageNames[sub]||usageNames.usage);
  return items;
+}
+function runQueueTitle(view){
+ return view==='all'?'All runs':view==='performance'?'Performance':'Needs attention';
+}
+function readableRoute(source){
+ const [path]=source.split('?'),[name,id]=path.split('/');
+ if(name==='case'&&id)return 'case '+id;
+ if(name==='run'&&id)return id;
+ if(name==='agent'&&id)return agent(id)?.name||'Professional Agents';
+ if(name==='function'&&id)return branch(id)?.short||'Bank Functions';
+ if(name==='connector'&&id)return connector(id)?.name||'Bank Integrations & MCP';
+ if(name==='runs'&&id!=='all')return runQueueTitle(id);
+ if(name==='cases'&&id){
+  return ({mine:'Assigned to me',due:'Due in 24 hours',approvals:'Awaiting approval',overdue:'Past deadline',blocked:'Blocked',all:'All cases'})[id]||'Cases & Approvals';
+ }
+ return navLabel(name)||(name==='more'?'More':'');
+}
+const detailOrigins=new Map();
+function safeOrigin(source){
+ if(!source||source.length>700||/[#\x00-\x1f]/.test(source))return '';
+ const [path,query]=source.split('?');
+ if(!readableRoute(path))return '';
+ const clean=new URLSearchParams(query||'');
+ clean.delete('returnTo');
+ return path+(clean.size?'?'+clean.toString():'');
+}
+function recordOrigin(){
+ const explicit=safeOrigin(params.get('returnTo')||params.get('fromQueue'));
+ const origin=explicit||detailOrigins.get(tab+'/'+sub)||'';
+ return origin.split('?')[0].split('/').slice(0,2).join('/')===tab+'/'+sub?'':origin;
+}
+function detailBackLink(fallbackRoute,fallbackLabel){
+ const previous=recordOrigin();
+ return actionLink(icon('ChevronLeft')+' Back to '+esc(previous?readableRoute(previous):fallbackLabel),previous||fallbackRoute,'detail-back');
+}
+function originForRecord(anchor,origin){
+ const target=anchor.hash.slice(1),[path,query]=target.split('?');
+ const [name,id]=path.split('/');
+ if(!Object.hasOwn(entityRoute,name)||!id||name+'/'+id===origin.split('?')[0].split('/').slice(0,2).join('/'))return target;
+ const clean=safeOrigin(origin), values=new URLSearchParams(query||'');
+ if(!clean)return target;
+ values.set('returnTo',clean);
+ return path+'?'+values.toString();
+}
+function scrollLegacySection(){
+ const indices={
+  case:{case:'case-summary',approvals:'case-approvals',evidence:'case-evidence',execution:'case-execution',history:'case-history'},
+  function:{outcomes:'function-outcomes',performance:'function-performance',queue:'function-queue',dependencies:'function-dependencies',controls:'function-controls',spend:'function-spend'},
+  run:{trace:'run-trace',io:'run-io',cost:'run-cost'},
+  connector:{profile:'connector-profile',activity:'connector-activity',agents:'connector-agents'}
+ };
+ const id=indices[tab]?.[extra]||((tab==='operations')?({allocation:'spend-breakdown',exceptions:'spend-exceptions',records:'spend-record-source',history:'spend-record-source'})[sub]:'');
+ if(!id)return false;
+ const section=get(id);
+ if(!section)return false;
+ requestAnimationFrame(()=>section.scrollIntoView({block:'start'}));
+ return true;
 }
 function breadcrumbMarkup(){
  return '<nav class="breadcrumb" aria-label="Breadcrumb">'+routeCrumbs().map(([label,href],i,items)=>{
@@ -101,13 +159,16 @@ function renderWorkspaceBanner(main,found) {
   banner=document.createElement('header');
   const original=heading.parentElement;
   original.insertBefore(banner,heading);
-  banner.append(heading);
-  const subtitle=bannerDescriptions[tab];
+  const copy=document.createElement('div');
+  copy.append(heading);
+  const subtitle=tab==='governance'&&sub==='incidents'?
+   'Review alerts, blocked policy breaches and incidents with a named owner.':bannerDescriptions[tab];
   if(subtitle){
    const description=document.createElement('p');
    description.textContent=subtitle;
-   banner.append(description);
+   copy.append(description);
   }
+  banner.append(copy);
  }
  if(tab==='operations'&&!banner.querySelector('p')){
   const summary=document.createElement('div'), description=document.createElement('p');
@@ -156,7 +217,7 @@ function annotateWorkspaceData(main) {
  }
  const seen=new Set();
  const walker=document.createTreeWalker(main,NodeFilter.SHOW_TEXT,{
-  acceptNode:node=>node.parentElement?.closest('option,textarea,svg,script,style,abbr,[aria-hidden="true"]')?
+  acceptNode:node=>node.parentElement?.closest('option,textarea,svg,script,style,abbr,nav,[aria-hidden="true"]')?
    NodeFilter.FILTER_REJECT:NodeFilter.FILTER_ACCEPT
  });
  const nodes=[];

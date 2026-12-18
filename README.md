@@ -1,42 +1,48 @@
 # Professional Agents for Federal Bank
 
-Static prototype for supervising bank work, decisions, agent activity, access controls and usage. This local review is based on commit `0f7028f`. Changes to the prototype are saved in the current browser.
+Phase 5 local review of the bank supervision prototype, based on `cc19bf7`. The application runs in the browser and stores review decisions, preferences and drafts on the current device.
 
-## Open the prototype
+## Open locally
 
-Open `index.html` directly, or run `python3 -m http.server 8080` in this directory and open `http://localhost:8080/`. There is no build step.
+Open `index.html` in a browser, or run `python3 -m http.server 8080` from this directory and open `http://localhost:8080/`. Generate a standalone review file with `python3 export-standalone.py ../professional-agents-phase-5-review.html`.
 
-To create a single file for sharing, run `python3 export-standalone.py ../professional-agents-final-review.html`. It includes the scripts, styles, image assets and IBM Plex Sans.
+## Workspaces
 
-## Review paths
+| Group | Workspace | Main route | Review |
+|---|---|---|---|
+| Monitor | Control Tower | `#overview` | Decisions, key metrics and five queues with a named owner. |
+| Monitor | Bank Functions | `#functions` | Ten function pages with open cases, top agents, system health and spend. |
+| Operate | Cases & Approvals | `#cases` | The approval queue, the bank decision and its evidence. |
+| Operate | Agent Runs | `#runs` | Attempts needing attention, all runs and performance. |
+| Operate | Usage & Cost | `#operations` | Spend by function, agent and model. The same ledger supports the monthly budget. |
+| Operate | Create Your Own Agents | `#agent-builder` | Design an agent, verify its output and request bank approval. |
+| Operate | Professional Agents | `#marketplace` | Browse 49 catalogue agents, bank-built agents and distribution options. |
+| Control | Bank Integrations & MCP | `#integrations` | Systems and health, delivery failures, scoped tools, providers and both customer journeys. |
+| Control | Governance | `#governance` | Agent Trust Registry, policies, evaluations, reporting, customer consent, Fraud & risk and Audit. |
+| Control | Model Infrastructure | `#infra` | Model operations, route errors and timeouts, and the model registry. |
 
-| Workspace | What to review |
-|---|---|
-| Control Tower (`#overview`) | Approval queue, deadlines, function scorecard and the distinction between metered spend and case-linked run costs. |
-| Cases & Approvals (`#cases`) | Presenter menu assignments, due dates, searchable filters and case evidence. Arjun Menon can review the ₹620 settlement decision at `#case/FBC-1042/approvals`. The exercise includes a reason, confirmation, Undo and a bank receipt such as `SETT-1042-01`. |
-| Professional Agents (`#marketplace`) | All 49 agents by function. `#runs` shows technical attempts. The three worked examples open at `#run/RUN-5100/trace`, `#run/RUN-5106/trace` and `#run/RUN-7402/trace`. `#agent-builder` has four validation templates and approval requirements for write tools. |
-| Bank Functions (`#functions`) | Ten function pages with performance, deployments, cases, systems and evidence. |
-| Governance (`#governance`) | Trust Registry, policies, evaluations, reporting calendar, Bank Integrations & MCP and evidence exports. `#integrations/lab` exercises a bank-owned assistant and a personal assistant via Bank MCP. |
-| Usage & Cost (`#operations`) | Metered usage, operating outcomes, workflow usage and model infrastructure. The budget compares the cap and forecast with the corresponding calendar month's spend. |
+The Assistant is available across workspaces. On phones, More opens the remaining six workspaces and Settings. The Presenter menu switches roles and resets local review data.
 
-Assistant remains available in each workspace. The desktop sidebar and the More screen on phones expose the Presenter menu. **Reset demo data** clears the stored decisions, drafts, grants and presentation settings for this prototype in the current browser.
+## Builder walkthrough
 
-## Review data
+1. Open Create Your Own Agents. Select **Dispute review**, then **Create draft**.
+2. Open **Limits & approvals**. Set the amount for human review to ₹25,000.
+3. Open **Test** and choose **Run all tests**. Review the failed clearing evidence test. Add the suggested clearing check in **Job**, then rerun the suite.
+4. Choose **Send for approval** after the eight tests pass. Switch to **Rohan Shah** in the Presenter menu, open the new case in Cases & Approvals and record the decision.
+5. Find the new entry in Professional Agents with **Built by your bank** and **Shadow**. Use the draft lifecycle view to record the Shadow comparison and inspect the promotion conditions.
 
-| Item | Details |
-|---|---|
-| Presenter identities | Meera Nair (leadership), Arjun Menon (settlements), Divya Pillai (technology), Rahul Varghese (bank administration), Kavya Iyer (onboarding), Faisal Rahman (financial crime), Nisha Rao (regulatory change), Anjali Thomas (compliance assurance), Rohan Shah (card disputes), Vikram Bhat (financial control). |
-| Merchant names | Sharma Book Depot, Kochi for the worked settlement. Nair Home Supplies in the other merchant example. |
-| Model versions | Model registry samples use `fast-1.2`, `balanced-2.1` and `reasoning-1.0`. Worked run receipts show recorded example releases `fast-2.0` and `balanced-2.0`. |
-| Reporting examples | Supervisory return evidence review, 18 Dec 2026 at 20:00 IST. KYC refresh circular response, 22 Dec at 17:00 IST. Cyber incident reporting window, 19 Dec at 18:00 IST. |
-| Collections template | The validation record `COL-VAL-101` uses the catalogue example of payment received before scheduled outreach. |
+The approval checks require at least four of five regular tests and all three risk tests. The prototype's Shadow gate requires 50 recorded comparisons and a match rate of at least 95 percent. Test, Shadow and Live use browser-local sample runs. The builder does not connect to a bank backend.
 
-## Source layout
+## Customer journeys and review records
 
-- `index.html` defines the shell and asset order.
-- `css/` contains the shared layout, workspace styles and design tokens.
-- `js/assets.js` bundles the Federal Bank wordmark, workspace image and icons. `js/data.js` holds initial records.
-- `js/app.js` handles rendering and persistence. `js/navigation.js` handles workspace grouping, headings and breadcrumbs.
-- The other scripts cover approvals, cases, agent runs, the Assistant, governance and reporting.
+- `#integrations/lab` exercises the bank assistant and a personal assistant via Bank MCP, including grant and revoke.
+- `#case/FBC-1042/approvals` opens the settlement decision. Arjun Menon can record the approval and bank receipt. Undo is available before the receipt is recorded.
+- `#run/RUN-5100/trace`, `#run/RUN-5106/trace` and `#run/RUN-7402/trace` open the worked settlement, onboarding and AML traces.
+- `#governance/incidents` lists fraud alerts, stopped policy breaches, agent risk and incidents. Agent risk scores are shared with the Trust Registry.
+- Table links open record previews. **Open full page** carries the origin through to the detail page. Earlier detail links scroll to the corresponding section.
+
+## Source
+
+`index.html` defines the page shell. `css/` contains shared and workspace styles. `js/` contains the data, routes, views, approvals, builder lifecycle and previews. The standalone exporter includes bundled fonts and artwork.
 
 Local storage keys are `federal-control-tower-v2-demo-r2`, `federal-control-tower-aml-v1` and `federal-control-tower-regulatory-v1`.

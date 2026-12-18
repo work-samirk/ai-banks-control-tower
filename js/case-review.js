@@ -1,7 +1,7 @@
 'use strict';
 
 function canReviewGenericCase(c){
- return Boolean(c)&&c.id!=='FBC-1042'&&c.id!==amlCaseId&&!c.workflowId&&assignedReviewerCanDecide(c);
+ return Boolean(c)&&!window.phase5Builder?.ownsCase(c)&&c.id!=='FBC-1042'&&c.id!==amlCaseId&&!c.workflowId&&assignedReviewerCanDecide(c);
 }
 function recordGenericReturn(c,reason){return window.genericCaseReview.returnCase(c,reason);}
 
@@ -11,7 +11,7 @@ function recordGenericReturn(c,reason){return window.genericCaseReview.returnCas
  const validReason=value=>value.length>=10&&value.length<=500;
  const awaiting=c=>c?.genericDecision?.stage==='awaiting-receipt';
  const returned=c=>c?.status==='Open'&&(c?.genericDecision?.stage==='returned'||c?.decision==='Returned');
- const owns=c=>Boolean(c)&&c.id!=='FBC-1042'&&c.id!==amlCaseId&&!c.workflowId;
+ const owns=c=>Boolean(c)&&!window.phase5Builder?.ownsCase(c)&&c.id!=='FBC-1042'&&c.id!==amlCaseId&&!c.workflowId;
  let confirmation=null;
  const latestAttempts=c=>allRuns().filter(r=>r.caseId===c.id);
  const checkResults=(c,runs)=>[
