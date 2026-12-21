@@ -1,0 +1,111 @@
+/* Professional Agents catalogue review slice. */
+.mr-workspace .mr-catalog-heading,
+.mr-workspace .mr-catalog-summary,
+.mr-workspace .mr-catalog-layout{
+  --catalogue-text:var(--ink,#142c4c);
+  --catalogue-muted:var(--muted-text,#49627e);
+  --catalogue-border:var(--line,#dae4ef);
+  --catalogue-surface:var(--paper,#fff);
+  --catalogue-accent:var(--blue,#004cbe);
+  --catalogue-radius:10px;
+}
+.mr-workspace .mr-catalog-heading{
+  display:flex;align-items:flex-start;justify-content:space-between;gap:14px;
+}
+.mr-workspace .mr-catalog-heading h1{
+  margin:0 0 6px;color:var(--catalogue-text);font-size:24px;line-height:1.2;letter-spacing:-.025em;
+}
+.mr-workspace .mr-catalog-heading p{
+  margin:0;color:var(--catalogue-muted);font-size:14px;line-height:1.5;
+}
+.mr-workspace .mr-catalog-heading>.btn{
+  min-height:44px;align-items:center;justify-content:center;padding-inline:13px;border-radius:6px;font-size:13px;text-align:center;
+}
+.mr-workspace .mr-catalog-summary{
+  display:grid;grid-template-columns:repeat(5,minmax(0,1fr));margin:0;
+  border:1px solid var(--catalogue-border);border-radius:var(--catalogue-radius);background:var(--catalogue-surface);
+}
+.mr-workspace .mr-catalog-summary>div{
+  min-width:0;padding:12px 14px;border-inline-end:1px solid var(--catalogue-border);
+}
+.mr-workspace .mr-catalog-summary>div:last-child{border-inline-end:0}
+.mr-workspace .mr-catalog-summary dt{margin:0;color:var(--catalogue-muted);font-size:13px;font-weight:600}
+.mr-workspace .mr-catalog-summary dd{
+  margin:4px 0 0;color:var(--catalogue-text);font-size:24px;font-weight:650;letter-spacing:-.024em;line-height:1.12;
+  font-variant-numeric:tabular-nums;
+}
+.mr-workspace .mr-catalog-layout{gap:16px}
+.mr-workspace .mr-catalog-layout .mr-categories{
+  border-color:var(--catalogue-border);border-radius:var(--catalogue-radius);padding:9px;
+}
+.mr-workspace .mr-catalog-layout .mr-categories h2{font-size:14px;padding:6px 6px 7px}
+.mr-workspace .mr-catalog-layout .mr-category{min-height:44px;padding:7px 6px;font-size:13px;line-height:1.25}
+.mr-workspace .mr-catalog-layout .mr-category small{font-size:12px}
+.mr-workspace .mr-toolbar{
+  border-color:var(--catalogue-border);border-radius:var(--catalogue-radius);padding:8px;background:var(--catalogue-surface);
+}
+.mr-workspace .mr-toolbar .mr-search input,
+.mr-workspace .mr-toolbar .mr-toolbar-select select{min-height:44px;border-radius:6px;font-size:14px}
+.mr-workspace .mr-toolbar>span{font-size:13px;color:var(--catalogue-muted)}
+.mr-workspace .mr-agent-group{
+  border:0;background:none;border-radius:0;padding:0;display:grid;gap:10px;
+}
+.mr-workspace .mr-agent-group+.mr-agent-group{
+  border-top:1px solid var(--catalogue-border);padding-top:14px;
+}
+.mr-workspace .mr-agent-group>header{padding:0;gap:10px;min-width:0}
+.mr-workspace .mr-agent-group>header h2{font-size:16px;line-height:1.3;color:var(--catalogue-text)}
+.mr-workspace .mr-agent-group>header p{font-size:13px;color:var(--catalogue-muted)}
+.mr-workspace .mr-agent-group>header>.text-link{font-size:13px;min-height:44px;display:flex;align-items:center;text-align:right}
+.mr-workspace .mr-agent-grid{grid-template-columns:repeat(auto-fill,minmax(min(250px,100%),1fr));gap:10px}
+.mr-workspace .mr-agent-card,
+.mr-workspace .mr-agent-card:hover{
+  min-width:0;padding:13px 14px 0;gap:8px;color:var(--catalogue-text);background:var(--catalogue-surface);
+  border:1px solid var(--catalogue-border);border-radius:var(--catalogue-radius);box-shadow:none;
+}
+.mr-workspace .mr-agent-card>header{
+  display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;gap:8px;
+}
+.mr-workspace .mr-agent-card h3{margin:0;color:var(--catalogue-text);font-size:14px;line-height:1.35;overflow-wrap:anywhere}
+.mr-workspace .mr-agent-card>p{font-size:13px;color:var(--catalogue-muted);line-height:1.45}
+.mr-workspace .mr-deployment{
+  display:inline-block;border-radius:6px;padding:2px 7px;color:#3a506c;background:#eef3f8;font-size:12px;font-weight:650;
+}
+.mr-workspace .mr-deployment-active{color:#166449;background:#e8f5ee}
+.mr-workspace .mr-deployment-configured{color:#184f87;background:#ebf3fd}
+.mr-workspace .mr-deployment-paused{color:#6c4814;background:#fff3dc}
+.mr-workspace .mr-card-metrics{display:flex;flex-wrap:wrap;column-gap:14px;row-gap:5px;margin:2px 0 1px}
+.mr-workspace .mr-card-metrics>div{min-width:0}
+.mr-workspace .mr-card-metrics dt{margin:0;color:var(--catalogue-muted);font-size:12px}
+.mr-workspace .mr-card-metrics dd{margin:0;color:var(--catalogue-text);font-size:15px;font-weight:650;font-variant-numeric:tabular-nums}
+.mr-workspace .mr-agent-card>footer{
+  display:flex;flex-wrap:wrap;justify-content:space-between;gap:0 12px;align-items:center;
+  margin-top:auto;padding:0;border-top:1px solid var(--catalogue-border);
+}
+.mr-workspace .mr-readiness{display:inline-flex;gap:5px;align-items:center;font-size:12px;font-weight:650}
+.mr-workspace .mr-readiness .icon{width:14px;height:14px;flex:none}
+.mr-workspace .mr-readiness-good{color:#23664d}
+.mr-workspace .mr-readiness-warn{color:#7a4d16}
+.mr-workspace .mr-open-agent{
+  display:inline-flex;min-height:44px;margin-inline-start:auto;align-items:center;gap:5px;
+  color:var(--catalogue-accent);font-size:13px;font-weight:700;text-decoration:none;
+}
+.mr-workspace .mr-open-agent:hover{text-decoration:underline}
+.mr-workspace .mr-coverage{border-style:solid;border-color:var(--catalogue-border);background:var(--catalogue-surface);padding:11px 13px}
+.mr-workspace .mr-coverage p{margin:0;font-size:13px;color:var(--catalogue-muted)}
+@media(max-width:767px){
+  .mr-workspace .mr-catalog-heading{flex-wrap:wrap;gap:8px}
+  .mr-workspace .mr-catalog-heading h1{font-size:20px}
+  .mr-workspace .mr-catalog-summary{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .mr-workspace .mr-catalog-summary>div{padding:8px 9px}
+  .mr-workspace .mr-catalog-summary>div:nth-child(n+4){border-top:1px solid var(--catalogue-border)}
+  .mr-workspace .mr-catalog-summary>div:nth-child(3){border-inline-end:0}
+  .mr-workspace .mr-catalog-summary dt{font-size:12px}
+  .mr-workspace .mr-catalog-summary dd{font-size:20px}
+  .mr-workspace .mr-toolbar .mr-search{flex-basis:100%;max-width:none}
+  .mr-workspace .mr-toolbar .mr-search input,
+  .mr-workspace .mr-toolbar .mr-toolbar-select select{font-size:16px}
+  .mr-workspace .mr-toolbar .mr-toolbar-select{max-width:100%}
+  .mr-workspace .mr-toolbar .mr-toolbar-select select{max-width:100%}
+  .mr-workspace .mr-agent-card{padding-inline:12px}
+}

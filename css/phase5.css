@@ -1,0 +1,47 @@
+#sidebar .workspace-nav-group {display:grid;gap:1px;margin-bottom:7px}
+#sidebar .workspace-nav-label {font-size:12px;color:var(--banner-caption);font-weight:500;padding:4px 9px 2px}
+#sidebar .nav-item {margin:0;padding:8px 9px;gap:9px;min-height:35px;line-height:1.22}
+#sidebar .nav-item span:not(.icon) {overflow-wrap:anywhere}
+#sidebar .brand {padding-bottom:15px}
+#sidebar .presenter-trigger {margin-top:auto}
+.phase5-record-stack {display:grid;gap:14px;min-width:0}
+.phase5-anchored,
+[id^="case-"],[id^="function-"],[id^="run-"],[id^="spend-"] {scroll-margin-top:82px}
+#record-preview-dialog {
+  position:fixed;inset:0 0 0 auto;margin:0;
+  height:100dvh;max-height:none;max-width:100%;width:min(470px,100%);
+  border:0;border-left:1px solid var(--border);border-radius:0;padding:0;
+  background:var(--surface);color:var(--text);box-shadow:var(--lift);
+  grid-template-rows:auto 1fr auto;
+}
+#record-preview-dialog[open] {display:grid}
+#record-preview-dialog::backdrop {background:rgb(11 40 82 / .26)}
+.record-preview-heading {
+  display:flex;justify-content:space-between;align-items:flex-start;gap:12px;
+  background:var(--surface-2);padding:22px;border-bottom:1px solid var(--border);
+}
+.record-preview-heading h2 {margin-top:5px;font-size:24px;color:var(--navy);overflow-wrap:anywhere}
+.record-preview-heading h2:focus {outline:0}
+.record-preview-heading .btn {min-width:42px;min-height:42px}
+.record-preview-reference {color:var(--text-muted);font-size:13px}
+.record-preview-content {padding:20px 22px;overflow:auto;overscroll-behavior:contain}
+.record-preview-content>p {margin:12px 0 16px}
+.record-preview-content dl {margin-top:10px}
+.record-preview-actions {display:flex;gap:8px;flex-wrap:wrap;padding:14px 22px;background:var(--surface);border-top:1px solid var(--border)}
+.record-preview-actions .btn:not(.primary):first-child {margin-inline-end:0}
+body:has(#record-preview-dialog[open]) {overflow:hidden}
+@media(max-width:760px) {
+  #record-preview-dialog {border-left:0;width:100%}
+  .record-preview-heading,.record-preview-content,.record-preview-actions {padding-inline:16px}
+  .record-preview-actions {padding-bottom:calc(14px + env(safe-area-inset-bottom,0px))}
+  .record-preview-actions .btn {flex:1;min-height:44px}
+}
+.phase5-spend-grid {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;align-items:start}
+.phase5-spend-grid .aop-card {min-width:0}
+.phase5-spend-grid .aop-card td:first-child {white-space:normal}
+#spend-exceptions {display:grid;gap:14px}
+#spend-record-source .aop-card-head {gap:12px;flex-wrap:wrap}
+.phase5-click-row[data-preview-link] {cursor:pointer}
+@media(max-width:1120px) {
+  .phase5-spend-grid {grid-template-columns:1fr}
+}

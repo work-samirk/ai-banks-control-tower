@@ -1,0 +1,60 @@
+.p6-sample {
+  display:inline-flex;align-items:center;padding:2px 6px;
+  border-radius:var(--control-radius,6px);background:var(--chip-info,#e8f1fc);
+  color:var(--navy);font-size:12px;font-weight:600;line-height:1.35;white-space:nowrap;
+}
+#main-content[data-workspace="overview"] .workspace-banner {min-height:120px}
+.p6-not-deployed {font-size:12px;color:var(--text-muted);font-weight:600}
+.p6-pause-note {display:block;color:var(--status-warn);max-width:100%;overflow-wrap:anywhere}
+#main-content .workspace-banner .p6-not-deployed,#main-content .workspace-banner .p6-pause-note {color:var(--surface)}
+.p6-agent-signals {display:flex;gap:6px 12px;align-items:center;flex-wrap:wrap}
+.p6-agent-signals small {font-size:12px}
+.p6-agent-signals>small:first-child {color:var(--navy);font-weight:600}
+.p6-catalogue-actions {display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:7px}
+.p6-catalogue-actions .btn {padding:5px 9px}
+.p6-autonomy-filter {display:flex;align-items:center;gap:5px}
+.p6-spotlight {display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin-top:8px}
+.p6-spotlight a {padding:5px 9px;border:1px solid var(--border);border-radius:var(--control-radius);font-size:13px}
+.p6-insights {display:grid;gap:14px;min-width:0}
+.p6-age-graph {display:grid;gap:8px}
+.p6-age-graph>a {display:grid;grid-template-columns:minmax(98px,.65fr) minmax(80px,1fr) 38px;gap:10px;align-items:center;min-height:36px;color:var(--text)}
+.p6-age-graph>a:hover {color:var(--accent);text-decoration:none}
+.p6-age-track {height:9px;border-radius:3px;background:var(--surface-2);overflow:hidden}
+.p6-age-track i {height:100%;width:var(--p6-fill);display:block;background:var(--accent)}
+.p6-age-graph strong {text-align:right;font-variant-numeric:tabular-nums}
+.p6-insights table {min-width:0}
+.p6-agent-field {display:grid;gap:5px;min-width:0;font-size:13px;font-weight:600;color:var(--text-muted)}
+.p6-agent-picker {position:relative;min-width:0}
+.p6-agent-picker>summary {display:flex;align-items:center;justify-content:space-between;gap:5px;min-height:40px;padding:6px 9px;
+  font-weight:normal;color:var(--text);background:var(--surface);list-style:none;border:1px solid var(--border);border-radius:var(--control-radius);cursor:pointer}
+.p6-agent-picker>summary::-webkit-details-marker {display:none}
+.p6-agent-picker>summary>span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.p6-agent-picker[open] {z-index:12}
+.p6-agent-menu {position:absolute;top:calc(100% + 5px);left:0;min-width:min(260px,82vw);
+  width:max(100%,260px);max-width:84vw;box-sizing:border-box;padding:6px;border:1px solid var(--border);
+  background:var(--surface);border-radius:var(--control-radius);box-shadow:var(--lift)}
+.p6-agent-menu>input {width:100%;padding:7px;color:var(--text)}
+.p6-agent-options {max-height:240px;overflow:auto;overscroll-behavior:contain;padding:4px 0}
+.p6-agent-options p {padding:6px 7px 3px;color:var(--text-muted);font-size:12px}
+.p6-agent-options button {display:flex;justify-content:space-between;gap:8px;text-align:left;min-height:34px;
+  padding:6px 7px;width:100%;border:0;border-radius:var(--control-radius);background:var(--surface);color:var(--text)}
+.p6-agent-options button:hover,.p6-agent-options button[aria-selected="true"],.p6-agent-options button.p6-option-active {
+  color:var(--accent);background:var(--chip-info)
+}
+.p6-agent-menu>p {padding:7px;font-size:13px}
+#p6-pause-reason {width:100%;display:block;margin-top:6px}
+@media(max-width:760px){
+  #main-content[data-workspace="overview"] .workspace-banner {min-height:90px}
+  #main-content .p6-agent-picker>summary {display:flex;min-height:44px}
+  .p6-agent-menu {position:relative;top:auto;width:100%;min-width:0;max-width:100%}
+  .p6-agent-menu>input {font-size:16px}
+  .p6-agent-options button {min-height:44px}
+  .p6-age-graph>a {min-height:44px}
+  .p6-spotlight a {display:inline-flex;min-height:44px;align-items:center}
+}
+@media(max-width:760px){
+  #main-content.mobile-structured-records .mobile-record-table td .wrap-cell {
+    display:block;min-width:0;width:100%;max-width:100%;white-space:normal;overflow-wrap:anywhere;
+  }
+}
+#main-content .workspace-banner .mr-detail-stats .mr-label-cell > span {color:var(--banner-caption)}

@@ -1,0 +1,63 @@
+.p5-platform-navigation {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  margin-bottom: 12px;
+}
+.p5-platform-navigation .pv-control-summary { margin: 0; }
+.p5-integration-summary.pv-control-summary { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.p5-platform-navigation .pv-tabs {
+  gap: 0;
+  min-width: 0;
+  padding: 4px 4px 0;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card, 12px);
+}
+.p5-platform-navigation .pv-tabs > span {
+  flex: 1 0 auto;
+  margin: 0 2px;
+  padding: 0;
+}
+.p5-platform-navigation .pv-tabs a {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 0 12px;
+  color: var(--muted, #586c85);
+}
+.p5-platform-navigation .pv-tabs [aria-current="page"] {
+  color: var(--blue);
+  font-weight: 750;
+}
+.p5-model-summary .pv-metrics, .pf5-risk-summary .pv-metrics {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.p5-channel-card {
+  display: grid;
+  align-content: start;
+  gap: 8px;
+  min-width: 0;
+}
+.pv-build-tools {
+  display: grid;
+  gap: 4px;
+  margin: 8px 0 0;
+  white-space: normal;
+}
+.pv-build-tools ul { margin: 0; padding-inline-start: 16px; }
+.pv-build-tools li + li { margin-top: 4px; }
+.pv-stack .pv-inventory-head > small { white-space: nowrap; }
+@media (max-width: 767px) {
+  .p5-integration-summary.pv-control-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .p5-platform-navigation .pv-tabs > span { flex: 0 0 auto; }
+  .p5-model-summary .pv-metrics, .pf5-risk-summary .pv-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .pv-stack .pv-inventory-head {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 6px;
+  }
+}
