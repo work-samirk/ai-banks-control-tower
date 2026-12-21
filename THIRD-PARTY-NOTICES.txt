@@ -44,3 +44,9 @@ SOFTWARE.
 
 IBM Plex Sans, distributed under the SIL Open Font License 1.1.
 See fonts/ibm-plex-sans-ofl.txt.
+
+Inter, Copyright (c) 2016 The Inter Project Authors (https://github.com/rsms/inter),
+distributed under the SIL Open Font License 1.1 (https://openfontlicense.org).
+
+Geist, Copyright (c) 2024 The Geist Project Authors (https://github.com/vercel/geist-font),
+distributed under the SIL Open Font License 1.1 (https://openfontlicense.org).
